@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -11,25 +11,49 @@ import {
   CalendarDays,
   Clock,
   User,
+  FileText,
+  Edit3,
+  CheckCircle2,
+  XCircle,
+  AlertCircle,
+  ExternalLink,
 } from "lucide-react";
 
-type Status = "Pending" | "Approved" | "Cancelled" | "Completed";
+type Status = "Pending" | "Approved" | "Cancelled" | "Completed" | "No-Show";
 
 export interface AppointmentRow {
   id: string;
   type: string;
   schedule_date: string;
   status: Status;
+  notes?: string | null;
+  document_request_id?: string | null;
+  created_at: string;
   resident: { first_name: string; last_name: string } | null;
 }
 
 export interface ResidentOption { id: string; first_name: string; last_name: string }
+
+export interface DocumentRequestInfo {
+  id: string;
+  document_type: { name: string };
+  status: string;
+  requested_date: string;
+}
 
 interface Props {
   appointments: AppointmentRow[];
   residents: ResidentOption[];
   onCreate: (input: { resident_id: string; type: string; schedule_date: string }) => Promise<{ success: boolean }>;
   onStatusChange: (id: string, status: Status) => Promise<{ success: boolean }>;
+  onManage: (input: {
+    id: string;
+    status: Status;
+    notes?: string;
+    reschedule_date?: string | null;
+    cancel_reason?: string;
+  }) => Promise<{ success: boolean }>;
+  fetchDocumentRequest: (id: string) => Promise<DocumentRequestInfo | null>;
 }
 
 const APPOINTMENT_TYPES = [
@@ -46,6 +70,7 @@ const STATUS_STYLES: Record<Status, string> = {
   Approved:  "bg-emerald-100 text-emerald-700 border-emerald-200",
   Completed: "bg-blue-100 text-blue-700 border-blue-200",
   Cancelled: "bg-gray-100 text-gray-400 border-gray-200",
+  "No-Show": "bg-red-100 text-red-700 border-red-200",
 };
 
 const STATUS_DOT: Record<Status, string> = {
@@ -53,6 +78,7 @@ const STATUS_DOT: Record<Status, string> = {
   Approved:  "bg-emerald-500",
   Completed: "bg-blue-500",
   Cancelled: "bg-gray-300",
+  "No-Show": "bg-red-500",
 };
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -73,7 +99,7 @@ function isSameDay(a: Date, b: Date) {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 }
 
-export function AppointmentsClient({ appointments, residents, onCreate, onStatusChange }: Props) {
+export function AppointmentsClient({ appointments, residents, onCreate, onStatusChange, onManage, fetchDocumentRequest }: Props) {
   const today = new Date();
 
   // Calendar state
@@ -91,6 +117,30 @@ export function AppointmentsClient({ appointments, residents, onCreate, onStatus
 
   // Detail panel: selected appointment
   const [detailAppt, setDetailAppt] = useState<AppointmentRow | null>(null);
+
+  // Comprehensive Management Modal
+  const [manageMode, setManageMode] = useState<"view" | "manage">("view");
+  const [managementAction, setManagementAction] = useState<"complete" | "cancel" | "no-show" | "reschedule" | null>(null);
+  const [managementNotes, setManagementNotes] = useState("");
+  const [cancelReason, setCancelReason] = useState("");
+  const [rescheduleDate, setRescheduleDate] = useState("");
+  const [managementError, setManagementError] = useState("");
+  const [managementSaving, setManagementSaving] = useState(false);
+  const [linkedDocRequest, setLinkedDocRequest] = useState<DocumentRequestInfo | null>(null);
+  const [loadingDocRequest, setLoadingDocRequest] = useState(false);
+
+  // Load linked document request when detail modal opens
+  useEffect(() => {
+    if (detailAppt?.document_request_id) {
+      setLoadingDocRequest(true);
+      fetchDocumentRequest(detailAppt.document_request_id)
+        .then((doc) => setLinkedDocRequest(doc))
+        .catch(() => setLinkedDocRequest(null))
+        .finally(() => setLoadingDocRequest(false));
+    } else {
+      setLinkedDocRequest(null);
+    }
+  }, [detailAppt?.document_request_id, fetchDocumentRequest]);
 
   // Build calendar grid
   const calendarDays = useMemo(() => {
@@ -179,6 +229,91 @@ export function AppointmentsClient({ appointments, residents, onCreate, onStatus
     } catch (err: any) {
       window.alert(err.message || "Unable to update appointment");
       setBusyId(null);
+    }
+  }
+
+  function openManagementModal(appointment: AppointmentRow) {
+    setDetailAppt(appointment);
+    setManageMode("manage");
+    setManagementAction(null);
+    setManagementNotes(appointment.notes || "");
+    setCancelReason("");
+    setRescheduleDate("");
+    setManagementError("");
+  }
+
+  function closeManagementModal() {
+    setDetailAppt(null);
+    setManageMode("view");
+    setManagementAction(null);
+    setManagementNotes("");
+    setCancelReason("");
+    setRescheduleDate("");
+    setManagementError("");
+    setLinkedDocRequest(null);
+  }
+
+  async function submitManagement() {
+    if (!detailAppt || !managementAction) return;
+
+    setManagementSaving(true);
+    setManagementError("");
+
+    try {
+      let newStatus: Status = detailAppt.status;
+      let notes = managementNotes.trim();
+      let reschedule: string | null = null;
+      let reason = "";
+
+      switch (managementAction) {
+        case "complete":
+          newStatus = "Completed";
+          if (!notes) notes = "Appointment completed successfully.";
+          break;
+        case "cancel":
+          newStatus = "Cancelled";
+          if (!cancelReason.trim()) {
+            setManagementError("Please provide a cancellation reason.");
+            setManagementSaving(false);
+            return;
+          }
+          reason = cancelReason.trim();
+          break;
+        case "no-show":
+          newStatus = "No-Show";
+          notes = notes || "Resident did not show up for appointment.";
+          break;
+        case "reschedule":
+          if (!rescheduleDate) {
+            setManagementError("Please select a new date and time.");
+            setManagementSaving(false);
+            return;
+          }
+          const newDate = new Date(rescheduleDate);
+          if (newDate <= new Date()) {
+            setManagementError("Reschedule date must be in the future.");
+            setManagementSaving(false);
+            return;
+          }
+          reschedule = newDate.toISOString();
+          newStatus = "Approved"; // Keep as approved after reschedule
+          notes = notes || `Rescheduled from ${new Date(detailAppt.schedule_date).toLocaleString("en-PH")}`;
+          break;
+      }
+
+      await onManage({
+        id: detailAppt.id,
+        status: newStatus,
+        notes,
+        reschedule_date: reschedule,
+        cancel_reason: reason,
+      });
+
+      window.location.reload();
+    } catch (err: any) {
+      setManagementError(err.message || "Failed to update appointment");
+    } finally {
+      setManagementSaving(false);
     }
   }
 
@@ -285,7 +420,7 @@ export function AppointmentsClient({ appointments, residents, onCreate, onStatus
 
           {/* Legend */}
           <div className="flex items-center gap-4 px-6 py-3 text-[11px] text-muted-foreground bg-muted/10">
-            {(["Pending","Approved","Completed","Cancelled"] as Status[]).map(s => (
+            {(["Pending","Approved","Completed","Cancelled","No-Show"] as Status[]).map(s => (
               <div key={s} className="flex items-center gap-1.5">
                 <span className={`h-2 w-2 rounded-full ${STATUS_DOT[s]}`} />
                 {s}
@@ -349,56 +484,335 @@ export function AppointmentsClient({ appointments, residents, onCreate, onStatus
         </div>
       </div>
 
-      {/* ── Appointment Detail Modal ── */}
+      {/* ── Comprehensive Appointment Management Modal ── */}
       {detailAppt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onClick={() => setDetailAppt(null)}>
-          <div className="w-full max-w-sm rounded-2xl border bg-card p-6 shadow-2xl space-y-4" onClick={e => e.stopPropagation()}>
-            <div className="flex items-start justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm" onClick={closeManagementModal}>
+          <div className="w-full max-w-2xl rounded-2xl border bg-card shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+            {/* Header */}
+            <div className="flex items-start justify-between px-6 py-4 border-b bg-muted/20">
               <div>
-                <h2 className="font-bold text-base">Appointment Details</h2>
-                <p className="text-xs text-muted-foreground mt-0.5">{detailAppt.type}</p>
+                <h2 className="font-bold text-lg">Appointment Management</h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {manageMode === "view" ? "View details and manage status" : "Complete, cancel, reschedule, or mark as no-show"}
+                </p>
               </div>
-              <button onClick={() => setDetailAppt(null)} className="rounded-lg p-1.5 hover:bg-muted transition-colors">
+              <button onClick={closeManagementModal} className="rounded-lg p-1.5 hover:bg-muted transition-colors">
                 <X className="h-4 w-4 text-muted-foreground" />
               </button>
             </div>
 
-            <div className="rounded-xl border bg-muted/20 divide-y text-sm">
-              <div className="flex items-center gap-3 px-4 py-3">
-                <User className="h-4 w-4 text-muted-foreground shrink-0" />
-                <span className="font-semibold">
-                  {detailAppt.resident ? `${detailAppt.resident.first_name} ${detailAppt.resident.last_name}` : "Resident"}
-                </span>
+            <div className="p-6 space-y-5 max-h-[70vh] overflow-y-auto">
+              {/* Appointment Details */}
+              <div className="space-y-3">
+                <h3 className="text-sm font-bold text-foreground">Appointment Details</h3>
+                <div className="rounded-xl border bg-muted/20 divide-y text-sm">
+                  <div className="flex items-center gap-3 px-4 py-3">
+                    <User className="h-4 w-4 text-muted-foreground shrink-0" />
+                    <div className="flex-1">
+                      <p className="text-xs text-muted-foreground">Resident</p>
+                      <p className="font-semibold">
+                        {detailAppt.resident ? `${detailAppt.resident.first_name} ${detailAppt.resident.last_name}` : "Resident"}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 px-4 py-3">
+                    <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+                    <div className="flex-1">
+                      <p className="text-xs text-muted-foreground">Type</p>
+                      <p className="font-semibold">{detailAppt.type}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 px-4 py-3">
+                    <CalendarDays className="h-4 w-4 text-muted-foreground shrink-0" />
+                    <div className="flex-1">
+                      <p className="text-xs text-muted-foreground">Scheduled Date & Time</p>
+                      <p className="font-semibold">{new Date(detailAppt.schedule_date).toLocaleString("en-PH", { dateStyle: "long", timeStyle: "short" })}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 px-4 py-3">
+                    <Clock className="h-4 w-4 text-muted-foreground shrink-0" />
+                    <div className="flex-1">
+                      <p className="text-xs text-muted-foreground">Status</p>
+                      <span className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-xs font-bold border ${STATUS_STYLES[detailAppt.status]}`}>
+                        <span className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[detailAppt.status]}`} />
+                        {detailAppt.status}
+                      </span>
+                    </div>
+                  </div>
+                  {detailAppt.notes && (
+                    <div className="flex gap-3 px-4 py-3">
+                      <AlertCircle className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
+                      <div className="flex-1">
+                        <p className="text-xs text-muted-foreground">Notes</p>
+                        <p className="text-sm">{detailAppt.notes}</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
-              <div className="flex items-center gap-3 px-4 py-3">
-                <CalendarDays className="h-4 w-4 text-muted-foreground shrink-0" />
-                <span>{new Date(detailAppt.schedule_date).toLocaleString("en-PH", { dateStyle: "long", timeStyle: "short" })}</span>
-              </div>
-            </div>
 
-            <div>
-              <label className="text-xs font-semibold text-muted-foreground block mb-1">Status</label>
-              <select
-                value={detailAppt.status}
-                disabled={busyId === detailAppt.id}
-                onChange={(e) => changeStatus(detailAppt.id, e.target.value as Status)}
-                className={`w-full rounded-xl border px-3 py-2 text-sm font-semibold outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-50 ${STATUS_STYLES[detailAppt.status]}`}
-              >
-                {(["Pending","Approved","Completed","Cancelled"] as Status[]).map(s => (
-                  <option key={s} value={s}>{s}</option>
-                ))}
-              </select>
-              {busyId === detailAppt.id && (
-                <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Updating…
+              {/* Linked Document Request */}
+              {detailAppt.document_request_id && (
+                <div className="space-y-2">
+                  <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
+                    <FileText className="h-4 w-4" />
+                    Linked Document Request
+                  </h3>
+                  {loadingDocRequest ? (
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground px-4 py-3 rounded-xl border bg-muted/10">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Loading document details...
+                    </div>
+                  ) : linkedDocRequest ? (
+                    <div className="rounded-xl border bg-blue-50/50 p-4 space-y-2">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex-1 space-y-1">
+                          <p className="text-sm font-bold text-blue-900">{linkedDocRequest.document_type.name}</p>
+                          <p className="text-xs text-blue-700">
+                            Status: <span className="font-semibold">{linkedDocRequest.status}</span>
+                          </p>
+                          <p className="text-xs text-blue-600">
+                            Requested: {new Date(linkedDocRequest.requested_date).toLocaleDateString("en-PH")}
+                          </p>
+                        </div>
+                        <a
+                          href={`/documents/requests`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1 text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline"
+                        >
+                          View Request <ExternalLink className="h-3 w-3" />
+                        </a>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground px-4 py-3 rounded-xl border bg-muted/10">
+                      Document request not found or no longer available.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Audit Trail Info */}
+              <div className="text-xs text-muted-foreground px-4 py-3 rounded-xl border bg-muted/10">
+                <p><strong>Created:</strong> {new Date(detailAppt.created_at).toLocaleString("en-PH")}</p>
+                <p className="mt-1"><strong>ID:</strong> {detailAppt.id}</p>
+              </div>
+
+              {manageMode === "view" ? (
+                /* View Mode: Quick Actions */
+                <div className="space-y-3">
+                  <h3 className="text-sm font-bold text-foreground">Quick Actions</h3>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      onClick={() => { setManageMode("manage"); setManagementAction("complete"); }}
+                      disabled={detailAppt.status === "Completed" || detailAppt.status === "Cancelled"}
+                      className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 font-semibold text-sm hover:bg-emerald-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <CheckCircle2 className="h-4 w-4" />
+                      Mark Complete
+                    </button>
+                    <button
+                      onClick={() => { setManageMode("manage"); setManagementAction("no-show"); }}
+                      disabled={detailAppt.status === "Completed" || detailAppt.status === "Cancelled"}
+                      className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-red-200 bg-red-50 text-red-700 font-semibold text-sm hover:bg-red-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <XCircle className="h-4 w-4" />
+                      No-Show
+                    </button>
+                    <button
+                      onClick={() => { setManageMode("manage"); setManagementAction("reschedule"); }}
+                      disabled={detailAppt.status === "Completed" || detailAppt.status === "Cancelled"}
+                      className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-blue-200 bg-blue-50 text-blue-700 font-semibold text-sm hover:bg-blue-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <Edit3 className="h-4 w-4" />
+                      Reschedule
+                    </button>
+                    <button
+                      onClick={() => { setManageMode("manage"); setManagementAction("cancel"); }}
+                      disabled={detailAppt.status === "Completed" || detailAppt.status === "Cancelled"}
+                      className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 text-gray-700 font-semibold text-sm hover:bg-gray-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <X className="h-4 w-4" />
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                /* Manage Mode: Action Forms */
+                <div className="space-y-4">
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={() => setManageMode("view")}
+                      className="text-xs font-semibold text-muted-foreground hover:text-foreground"
+                    >
+                      ← Back to view
+                    </button>
+                  </div>
+
+                  {managementError && (
+                    <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700">
+                      {managementError}
+                    </div>
+                  )}
+
+                  {managementAction === "complete" && (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                        <div className="flex items-start gap-3">
+                          <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0 mt-0.5" />
+                          <div>
+                            <h4 className="font-bold text-sm text-emerald-900">Mark as Completed</h4>
+                            <p className="text-xs text-emerald-700 mt-1">
+                              This will mark the appointment as completed. If linked to a document pickup, the document will be marked as "Released".
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      <label className={labelClass}>
+                        Completion Notes (Optional)
+                        <textarea
+                          value={managementNotes}
+                          onChange={(e) => setManagementNotes(e.target.value)}
+                          placeholder="e.g., Document successfully picked up with valid ID"
+                          rows={3}
+                          className={inputClass}
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {managementAction === "cancel" && (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+                        <div className="flex items-start gap-3">
+                          <X className="h-5 w-5 text-gray-600 shrink-0 mt-0.5" />
+                          <div>
+                            <h4 className="font-bold text-sm text-gray-900">Cancel Appointment</h4>
+                            <p className="text-xs text-gray-700 mt-1">
+                              Provide a reason for cancellation. The resident will be notified.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      <label className={labelClass}>
+                        Cancellation Reason <span className="text-red-500">*</span>
+                        <textarea
+                          required
+                          value={cancelReason}
+                          onChange={(e) => setCancelReason(e.target.value)}
+                          placeholder="e.g., Resident requested cancellation, Document no longer needed"
+                          rows={3}
+                          className={inputClass}
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {managementAction === "no-show" && (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+                        <div className="flex items-start gap-3">
+                          <XCircle className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+                          <div>
+                            <h4 className="font-bold text-sm text-red-900">Mark as No-Show</h4>
+                            <p className="text-xs text-red-700 mt-1">
+                              Resident did not appear at the scheduled time. This is tracked for administrative purposes.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      <label className={labelClass}>
+                        Additional Notes (Optional)
+                        <textarea
+                          value={managementNotes}
+                          onChange={(e) => setManagementNotes(e.target.value)}
+                          placeholder="e.g., Called to confirm, no response"
+                          rows={2}
+                          className={inputClass}
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {managementAction === "reschedule" && (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-blue-200 bg-blue-50 p-4">
+                        <div className="flex items-start gap-3">
+                          <Edit3 className="h-5 w-5 text-blue-600 shrink-0 mt-0.5" />
+                          <div>
+                            <h4 className="font-bold text-sm text-blue-900">Reschedule Appointment</h4>
+                            <p className="text-xs text-blue-700 mt-1">
+                              Change the appointment date and time. The resident will be notified of the change.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      <label className={labelClass}>
+                        New Date &amp; Time <span className="text-red-500">*</span>
+                        <input
+                          type="datetime-local"
+                          required
+                          value={rescheduleDate}
+                          onChange={(e) => setRescheduleDate(e.target.value)}
+                          min={toLocalInputValue(new Date())}
+                          max="2100-12-31T23:59"
+                          className={inputClass}
+                        />
+                      </label>
+                      <label className={labelClass}>
+                        Reschedule Reason (Optional)
+                        <textarea
+                          value={managementNotes}
+                          onChange={(e) => setManagementNotes(e.target.value)}
+                          placeholder="e.g., Staff unavailable, Resident requested different time"
+                          rows={2}
+                          className={inputClass}
+                        />
+                      </label>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
-            <div className="flex justify-end pt-1 border-t">
-              <button onClick={() => setDetailAppt(null)} className="rounded-xl border px-4 py-2 text-sm font-semibold hover:bg-muted transition-colors">
-                Close
-              </button>
+            {/* Footer Actions */}
+            <div className="flex items-center justify-between gap-3 px-6 py-4 border-t bg-muted/10">
+              {manageMode === "view" ? (
+                <>
+                  <div className="text-xs text-muted-foreground">
+                    Use quick actions to manage this appointment
+                  </div>
+                  <button
+                    onClick={closeManagementModal}
+                    className="rounded-xl border px-5 py-2.5 text-sm font-semibold hover:bg-muted transition-colors"
+                  >
+                    Close
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setManageMode("view")}
+                    disabled={managementSaving}
+                    className="rounded-xl border px-5 py-2.5 text-sm font-semibold hover:bg-muted transition-colors disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={submitManagement}
+                    disabled={managementSaving}
+                    className="flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-bold text-primary-foreground disabled:opacity-50 hover:bg-primary/95 transition-colors"
+                  >
+                    {managementSaving && <Loader2 className="h-4 w-4 animate-spin" />}
+                    {managementAction === "complete" && "Mark Complete"}
+                    {managementAction === "cancel" && "Cancel Appointment"}
+                    {managementAction === "no-show" && "Mark No-Show"}
+                    {managementAction === "reschedule" && "Reschedule"}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

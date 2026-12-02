@@ -1,4 +1,4 @@
-import { createAppointmentForResident, fetchAppointments, fetchBookableResidents, updateAppointmentStatus } from "../actions";
+import { createAppointmentForResident, fetchAppointments, fetchBookableResidents, updateAppointmentStatus, manageAppointment, fetchDocumentRequestForAppointment } from "../actions";
 import { AppointmentsClient } from "./AppointmentsClient";
 
 export const metadata = { title: "Appointments Schedule | Admin" };
@@ -20,6 +20,8 @@ export default async function AppointmentsPage() {
         residents={residents}
         onCreate={async (input) => { "use server"; return createAppointmentForResident(input); }}
         onStatusChange={async (id, status) => { "use server"; return updateAppointmentStatus(id, status); }}
+        onManage={async (input) => { "use server"; return manageAppointment(input); }}
+        fetchDocumentRequest={async (id) => { "use server"; return fetchDocumentRequestForAppointment(id); }}
       />
     </div>
   );

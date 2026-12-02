@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ClipboardList, Clock, RefreshCw, FileText, CheckCircle2,
-  AlertCircle, DollarSign, ArrowRight, QrCode, X, Loader2, Eye
+  AlertCircle, DollarSign, ArrowRight, QrCode, X, Loader2, Eye, Calendar, CalendarClock
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import QRScanner from "@/components/payments/QRScanner";
@@ -21,10 +21,17 @@ interface DocRequest {
   form_data?: any;
   pickup_date?: string;
   pickup_instructions?: string;
+  pickup_appointment_id?: string;
   remarks?: string;
   requested_date: string;
   document_type?: {
     name: string;
+  };
+  pickup_appointment?: {
+    id: string;
+    schedule_date: string;
+    status: string;
+    type: string;
   };
 }
 
@@ -73,6 +80,10 @@ export default function RequestsPage() {
   // Payment UI State
   const [payingRequest, setPayingRequest] = useState<DocRequest | null>(null);
   const [viewingRequest, setViewingRequest] = useState<DocRequest | null>(null);
+  const [reschedulingRequest, setReschedulingRequest] = useState<DocRequest | null>(null);
+  const [newPickupDate, setNewPickupDate] = useState("");
+  const [rescheduling, setRescheduling] = useState(false);
+  const [rescheduleError, setRescheduleError] = useState<string | null>(null);
   const [scannedQR, setScannedQR] = useState<string | null>(null);
   const [referenceInput, setReferenceInput] = useState("");
   const [submittingPayment, setSubmittingPayment] = useState(false);
@@ -122,7 +133,22 @@ export default function RequestsPage() {
         .from("residents").select("id").eq("user_id", userId).maybeSingle();
       if (residentError || !resident) throw new Error("Resident profile not found.");
       const { data, error } = await supabase.from("document_requests")
-        .select(`id,status,fee_amount,payment_status,pickup_date,requested_date,document_type:document_types(name)`)
+        .select(`
+          id,
+          status,
+          fee_amount,
+          payment_status,
+          pickup_date,
+          pickup_appointment_id,
+          requested_date,
+          document_type:document_types(name),
+          pickup_appointment:appointments!pickup_appointment_id(
+            id,
+            schedule_date,
+            status,
+            type
+          )
+        `)
         .eq("resident_id", resident.id)
         .order("requested_date", { ascending: false });
       if (error) throw error;
@@ -161,6 +187,58 @@ export default function RequestsPage() {
       setPaymentError(err.message);
     } finally {
       setSubmittingPayment(false);
+    }
+  };
+
+  const handleReschedule = async () => {
+    if (!reschedulingRequest?.pickup_appointment_id || !newPickupDate) return;
+    
+    setRescheduling(true);
+    setRescheduleError(null);
+    
+    try {
+      const appointmentDate = new Date(newPickupDate);
+      
+      // Validate: must be future date
+      if (appointmentDate <= new Date()) {
+        throw new Error("Pickup date must be in the future");
+      }
+      
+      // Validate: must be weekday (Mon-Fri)
+      const dayOfWeek = appointmentDate.getDay();
+      if (dayOfWeek === 0 || dayOfWeek === 6) {
+        throw new Error("Pickup must be scheduled on a weekday (Monday-Friday)");
+      }
+      
+      // Validate: not more than 7 days out
+      const maxDate = new Date();
+      maxDate.setDate(maxDate.getDate() + 7);
+      if (appointmentDate > maxDate) {
+        throw new Error("Pickup date cannot be more than 7 days from now");
+      }
+      
+      const { error } = await supabase
+        .from("appointments")
+        .update({
+          schedule_date: appointmentDate.toISOString()
+        })
+        .eq("id", reschedulingRequest.pickup_appointment_id);
+      
+      if (error) throw error;
+      
+      // Also update the document_requests pickup_date
+      await supabase
+        .from("document_requests")
+        .update({ pickup_date: appointmentDate.toISOString() })
+        .eq("id", reschedulingRequest.id);
+      
+      setReschedulingRequest(null);
+      setNewPickupDate("");
+      await loadRequests();
+    } catch (err: any) {
+      setRescheduleError(err.message || "Failed to reschedule pickup");
+    } finally {
+      setRescheduling(false);
     }
   };
 
@@ -344,6 +422,63 @@ export default function RequestsPage() {
                   </div>
                 )}
 
+                {/* Pickup Appointment Info */}
+                {isReadyForPickup && req.pickup_appointment && (
+                  <div className="p-4 bg-gradient-to-r from-blue-50 to-indigo-50 border-2 border-blue-200 rounded-2xl space-y-3">
+                    <div className="flex items-center gap-2">
+                      <CalendarClock className="h-5 w-5 text-blue-600" />
+                      <span className="text-sm font-bold text-blue-900">Scheduled Pickup</span>
+                    </div>
+                    
+                    <div className="space-y-2 text-sm">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-600">Date & Time:</span>
+                        <span className="font-bold text-slate-900">
+                          {new Date(req.pickup_appointment.schedule_date).toLocaleDateString('en-PH', {
+                            weekday: 'short',
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric'
+                          })}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-600">Time Window:</span>
+                        <span className="font-bold text-slate-900">9:00 AM - 5:00 PM</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-600">Status:</span>
+                        <span className={`text-xs font-bold px-2 py-1 rounded-full ${
+                          req.pickup_appointment.status === 'Approved' 
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          {req.pickup_appointment.status}
+                        </span>
+                      </div>
+                    </div>
+                    
+                    <button
+                      onClick={() => {
+                        setReschedulingRequest(req);
+                        // Set min date to tomorrow in local timezone
+                        const tomorrow = new Date();
+                        tomorrow.setDate(tomorrow.getDate() + 1);
+                        tomorrow.setHours(9, 0, 0, 0);
+                        setNewPickupDate(tomorrow.toISOString().slice(0, 16));
+                      }}
+                      className="w-full flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold py-2.5 transition-colors min-h-[44px]"
+                    >
+                      <Calendar className="h-4 w-4" />
+                      Reschedule Pickup
+                    </button>
+                    
+                    <p className="text-xs text-slate-600 text-center">
+                      Please bring valid ID and exact payment if applicable
+                    </p>
+                  </div>
+                )}
+
                 {/* Fee and Payment Info */}
                 <div className="flex min-w-0 flex-col gap-2 rounded-xl bg-gray-50/80 p-3 text-xs min-[390px]:flex-row min-[390px]:items-start min-[390px]:justify-between">
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-gray-600">
@@ -491,6 +626,33 @@ export default function RequestsPage() {
                 </div>
               </div>
 
+              {/* Show Appointment Info in Details Modal */}
+              {viewingRequest.pickup_appointment && (
+                <div className="bg-blue-50 border border-blue-200 p-3 rounded-xl space-y-2">
+                  <p className="text-[10px] uppercase font-bold text-blue-800 tracking-wider flex items-center gap-1">
+                    <CalendarClock className="h-3 w-3" />
+                    Pickup Appointment
+                  </p>
+                  <div className="space-y-1 text-xs">
+                    <div className="flex justify-between">
+                      <span className="text-blue-700">Scheduled:</span>
+                      <span className="font-bold text-blue-900">
+                        {new Date(viewingRequest.pickup_appointment.schedule_date).toLocaleDateString('en-PH', {
+                          month: 'short',
+                          day: 'numeric',
+                          hour: 'numeric',
+                          minute: '2-digit'
+                        })}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-blue-700">Status:</span>
+                      <span className="font-bold text-blue-900">{viewingRequest.pickup_appointment.status}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {(viewingRequest.status.toLowerCase().includes("ready") || viewingRequest.status.toLowerCase().includes("pickup") || viewingRequest.status.toLowerCase().includes("release")) && (
                 <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl">
                   <p className="text-[10px] uppercase font-bold text-emerald-800 tracking-wider mb-1">Pickup Instructions</p>
@@ -544,6 +706,108 @@ export default function RequestsPage() {
               >
                 Close Details
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reschedule Appointment Modal */}
+      {reschedulingRequest && (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center">
+          <div className="mobile-sheet w-full max-w-sm space-y-4 rounded-t-3xl bg-white px-4 py-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] shadow-2xl sm:rounded-3xl sm:p-5">
+            <div className="flex justify-between items-center border-b pb-3">
+              <div className="flex items-center gap-2">
+                <CalendarClock className="h-5 w-5 text-blue-600" />
+                <h3 className="text-lg font-bold">Reschedule Pickup</h3>
+              </div>
+              <button 
+                onClick={() => {
+                  setReschedulingRequest(null);
+                  setNewPickupDate("");
+                  setRescheduleError(null);
+                }} 
+                className="p-1 rounded-full hover:bg-gray-100 text-gray-400"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            
+            <div className="space-y-4">
+              <div className="bg-blue-50 border border-blue-200 p-3 rounded-xl">
+                <p className="text-xs font-bold text-blue-900 mb-1">Document</p>
+                <p className="text-sm text-blue-800">{reschedulingRequest.document_type?.name}</p>
+              </div>
+
+              {reschedulingRequest.pickup_appointment && (
+                <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl">
+                  <p className="text-xs font-bold text-slate-700 mb-1">Current Appointment</p>
+                  <p className="text-sm text-slate-900">
+                    {new Date(reschedulingRequest.pickup_appointment.schedule_date).toLocaleDateString('en-PH', {
+                      weekday: 'long',
+                      month: 'long',
+                      day: 'numeric',
+                      year: 'numeric'
+                    })}
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <label htmlFor="new-pickup-date" className="text-sm font-bold text-slate-900 block">
+                  New Pickup Date & Time
+                </label>
+                <input
+                  id="new-pickup-date"
+                  type="datetime-local"
+                  value={newPickupDate}
+                  onChange={(e) => setNewPickupDate(e.target.value)}
+                  min={new Date(Date.now() + 86400000).toISOString().slice(0, 16)} // Tomorrow
+                  max={new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16)} // 7 days from now
+                  className="w-full p-3 border border-slate-300 rounded-xl text-sm focus:ring-2 focus:ring-blue-500 outline-none min-h-[44px]"
+                />
+                <p className="text-xs text-slate-600">
+                  • Must be a weekday (Monday-Friday)<br />
+                  • Office hours: 8:00 AM - 5:00 PM<br />
+                  • Within 7 days from today
+                </p>
+              </div>
+
+              {rescheduleError && (
+                <div className="p-3 bg-red-50 border border-red-200 text-red-800 text-sm rounded-xl flex gap-2 items-start">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <p>{rescheduleError}</p>
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  onClick={() => {
+                    setReschedulingRequest(null);
+                    setNewPickupDate("");
+                    setRescheduleError(null);
+                  }}
+                  className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-sm font-bold transition-colors min-h-[44px]"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleReschedule}
+                  disabled={rescheduling || !newPickupDate}
+                  className="flex-1 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-sm font-bold flex justify-center items-center gap-2 transition-colors min-h-[44px]"
+                >
+                  {rescheduling ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Updating...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-4 w-4" />
+                      Confirm New Date
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>

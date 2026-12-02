@@ -23,6 +23,9 @@ export interface AppointmentItem {
   type: string;
   schedule_date: string;
   status: "Pending" | "Approved" | "Cancelled" | "Completed";
+  notes?: string | null;
+  document_request_id?: string | null;
+  created_at: string;
   resident: {
     first_name: string;
     last_name: string;
@@ -121,11 +124,15 @@ export async function fetchAppointments(): Promise<AppointmentItem[]> {
       type,
       schedule_date,
       status,
+      notes,
+      document_request_id,
+      created_at,
       resident:residents (
         first_name,
         last_name
       )
-    `);
+    `)
+    .order("schedule_date", { ascending: true });
 
   if (error) {
     console.error("Error fetching appointments:", error.message);
@@ -241,13 +248,129 @@ export async function createAppointmentForResident(input: {
   return { success: true };
 }
 
-export async function updateAppointmentStatus(id: string, status: "Pending" | "Approved" | "Cancelled" | "Completed") {
+export async function updateAppointmentStatus(id: string, status: "Pending" | "Approved" | "Cancelled" | "Completed" | "No-Show") {
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || !(await checkUserPermission(user.id, "communication", "canEdit"))) throw new Error("Insufficient permissions to update appointments");
-  if (!["Pending", "Approved", "Cancelled", "Completed"].includes(status)) throw new Error("Invalid status.");
+  if (!["Pending", "Approved", "Cancelled", "Completed", "No-Show"].includes(status)) throw new Error("Invalid status.");
   const { error } = await supabase.from("appointments").update({ status }).eq("id", id);
   if (error) throw new Error(error.message);
   await supabase.from("audit_logs").insert({ user_id: user.id, action: "UPDATE_APPOINTMENT_STATUS", module: "communication", details: { id, status } });
+  return { success: true };
+}
+
+// ─── Comprehensive Appointment Management ─────────────────────────────────────
+
+export interface DocumentRequestInfo {
+  id: string;
+  document_type: { name: string };
+  status: string;
+  requested_date: string;
+}
+
+export async function fetchDocumentRequestForAppointment(documentRequestId: string): Promise<DocumentRequestInfo | null> {
+  const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !(await checkUserPermission(user.id, "communication", "canView"))) throw new Error("Insufficient permissions");
+
+  const { data, error } = await supabase
+    .from("document_requests")
+    .select(`
+      id,
+      status,
+      requested_date,
+      document_type:document_types (
+        name
+      )
+    `)
+    .eq("id", documentRequestId)
+    .single();
+
+  if (error) {
+    console.error("Error fetching document request:", error.message);
+    return null;
+  }
+
+  return data as any as DocumentRequestInfo;
+}
+
+export async function manageAppointment(input: {
+  id: string;
+  status: "Pending" | "Approved" | "Cancelled" | "Completed" | "No-Show";
+  notes?: string;
+  reschedule_date?: string | null;
+  cancel_reason?: string;
+}) {
+  const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !(await checkUserPermission(user.id, "communication", "canEdit"))) throw new Error("Insufficient permissions to manage appointments");
+
+  const validStatuses = ["Pending", "Approved", "Cancelled", "Completed", "No-Show"];
+  if (!validStatuses.includes(input.status)) throw new Error("Invalid status.");
+
+  // Build update payload
+  const updatePayload: any = { status: input.status };
+
+  // Handle reschedule
+  if (input.reschedule_date) {
+    const newDate = new Date(input.reschedule_date);
+    if (Number.isNaN(newDate.getTime())) throw new Error("Invalid reschedule date.");
+    if (newDate < new Date()) throw new Error("Cannot reschedule to a past date.");
+    updatePayload.schedule_date = newDate.toISOString();
+  }
+
+  // Handle notes/reasons
+  if (input.notes) {
+    updatePayload.notes = input.notes.trim();
+  } else if (input.cancel_reason) {
+    updatePayload.notes = `Cancelled: ${input.cancel_reason.trim()}`;
+  }
+
+  // Update appointment
+  const { error } = await supabase
+    .from("appointments")
+    .update(updatePayload)
+    .eq("id", input.id);
+
+  if (error) throw new Error(error.message);
+
+  // Audit trail
+  await supabase.from("audit_logs").insert({
+    user_id: user.id,
+    action: "MANAGE_APPOINTMENT",
+    module: "communication",
+    details: {
+      appointment_id: input.id,
+      status: input.status,
+      reschedule_date: input.reschedule_date,
+      notes: input.notes,
+      cancel_reason: input.cancel_reason,
+    },
+  });
+
+  // If completed and linked to document request, optionally update document status
+  if (input.status === "Completed") {
+    const { data: appt } = await supabase
+      .from("appointments")
+      .select("document_request_id")
+      .eq("id", input.id)
+      .single();
+
+    if (appt?.document_request_id) {
+      // Mark document as released/picked up
+      await supabase
+        .from("document_requests")
+        .update({ status: "Released" })
+        .eq("id", appt.document_request_id);
+
+      await supabase.from("audit_logs").insert({
+        user_id: user.id,
+        action: "MARK_DOCUMENT_RELEASED",
+        module: "documents",
+        details: { document_request_id: appt.document_request_id, via_appointment: input.id },
+      });
+    }
+  }
+
   return { success: true };
 }
