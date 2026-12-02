@@ -348,27 +348,82 @@ export async function manageAppointment(input: {
     },
   });
 
+  // Get appointment details for notifications
+  const { data: appointmentData } = await supabase
+    .from("appointments")
+    .select(`
+      resident_id,
+      type,
+      schedule_date,
+      document_request_id,
+      resident:residents (
+        user_id,
+        first_name
+      )
+    `)
+    .eq("id", input.id)
+    .single();
+
+  // Send notification to resident
+  if (appointmentData?.resident && Array.isArray(appointmentData.resident) && appointmentData.resident[0]?.user_id) {
+    const residentInfo = appointmentData.resident[0];
+    let notificationTitle = "";
+    let notificationMessage = "";
+
+    switch (input.status) {
+      case "Completed":
+        notificationTitle = "Appointment Completed";
+        notificationMessage = `Your ${appointmentData.type} appointment has been completed. Thank you for visiting the Barangay Hall.`;
+        break;
+      case "Cancelled":
+        notificationTitle = "Appointment Cancelled";
+        notificationMessage = `Your ${appointmentData.type} appointment has been cancelled. ${input.cancel_reason ? `Reason: ${input.cancel_reason}` : ""}`;
+        break;
+      case "No-Show":
+        notificationTitle = "Missed Appointment";
+        notificationMessage = `You missed your ${appointmentData.type} appointment scheduled for ${new Date(appointmentData.schedule_date).toLocaleString("en-PH")}. Please contact the Barangay Hall to reschedule.`;
+        break;
+      case "Approved":
+        if (input.reschedule_date) {
+          notificationTitle = "Appointment Rescheduled";
+          notificationMessage = `Your ${appointmentData.type} appointment has been rescheduled to ${new Date(input.reschedule_date).toLocaleString("en-PH", { dateStyle: "long", timeStyle: "short" })}.`;
+        }
+        break;
+    }
+
+    if (notificationTitle) {
+      await supabase.from("notifications").insert({
+        user_id: residentInfo.user_id,
+        title: notificationTitle,
+        message: notificationMessage,
+      });
+    }
+  }
+
   // If completed and linked to document request, optionally update document status
   if (input.status === "Completed") {
-    const { data: appt } = await supabase
-      .from("appointments")
-      .select("document_request_id")
-      .eq("id", input.id)
-      .single();
-
-    if (appt?.document_request_id) {
+    if (appointmentData?.document_request_id) {
       // Mark document as released/picked up
       await supabase
         .from("document_requests")
         .update({ status: "Released" })
-        .eq("id", appt.document_request_id);
+        .eq("id", appointmentData.document_request_id);
 
       await supabase.from("audit_logs").insert({
         user_id: user.id,
         action: "MARK_DOCUMENT_RELEASED",
         module: "documents",
-        details: { document_request_id: appt.document_request_id, via_appointment: input.id },
+        details: { document_request_id: appointmentData.document_request_id, via_appointment: input.id },
       });
+
+      // Additional notification for document release
+      if (appointmentData.resident && Array.isArray(appointmentData.resident) && appointmentData.resident[0]?.user_id) {
+        await supabase.from("notifications").insert({
+          user_id: appointmentData.resident[0].user_id,
+          title: "Document Released",
+          message: "Your document has been successfully released. Thank you for picking it up!",
+        });
+      }
     }
   }
 
