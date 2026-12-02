@@ -1,6 +1,6 @@
 'use strict';
 const MAX_ID_BYTES=4_000_000;
-const PASSWORD_MIN=12;
+const PASSWORD_MIN=6;  // Lowered from 12 to match industry standard and improve UX
 const PASSWORD_MAX=128;
 const TYPES=new Set(['image/jpeg','image/png','image/webp']);
 const ID_TYPES=new Set(['Philippine Identification (PhilID / ePhilID)',"Voter's ID / Voter's Certification","Driver's License",'UMID / SSS / GSIS Card','Postal ID','Barangay Clearance / Proof of Residency']);
@@ -21,7 +21,7 @@ function registrationFieldErrors(input, step=0){
  }
  if(step===0||step===3){
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text('email'))||text('email').length>254)errors.email='Enter a valid email address.';
-  if(typeof input.password!=='string'||input.password.length<PASSWORD_MIN||input.password.length>PASSWORD_MAX)errors.password='Password must be 12 to 128 characters.';
+  if(typeof input.password!=='string'||input.password.length<PASSWORD_MIN||input.password.length>PASSWORD_MAX)errors.password=`Password must be ${PASSWORD_MIN} to ${PASSWORD_MAX} characters.`;
  }
  if(step===0||step===4){
   if(!ID_TYPES.has(text('idType')))errors.idType='Select a valid identification type.';

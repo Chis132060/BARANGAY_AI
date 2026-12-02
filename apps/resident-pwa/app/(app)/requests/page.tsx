@@ -191,52 +191,49 @@ export default function RequestsPage() {
   };
 
   return (
-    <div className="resident-screen relative space-y-4 px-3 py-4 pb-7 min-[375px]:px-4">
+    <div className="resident-screen space-y-5 px-4 py-5 pb-7">
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-extrabold text-gray-900">My Document Requests</h1>
-          <p className="text-sm text-gray-500">Follow your application and see what to do next</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="text-2xl font-bold text-slate-900">My Document Requests</h1>
           <button
             onClick={loadRequests}
             title="Refresh List"
-            className="p-2 rounded-full hover:bg-gray-100 text-gray-500 transition-colors"
+            className="p-2.5 rounded-full hover:bg-slate-100 text-slate-500 transition-colors"
           >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin text-blue-600" : ""}`} />
+            <RefreshCw className={`h-5 w-5 ${loading ? "animate-spin text-blue-600" : ""}`} />
           </button>
-          {/* Connectivity only: online does not guarantee realtime subscription health. */}
-          <div role="status" className={`flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold ${historyConnection === "synced" ? "bg-green-50 text-green-700" : "bg-amber-50 text-amber-800"}`}>
-            <span className="relative flex h-2 w-2">
-              <span className={`relative inline-flex rounded-full h-2 w-2 ${historyConnection === "synced" ? "bg-green-500" : "bg-amber-500"}`}></span>
-              
-            </span>
-            {historyConnection === "synced" ? "History synced" : historyConnection === "checking" ? "Checking server" : isOnline ? "Server unavailable" : "Connection unverified"}
-          </div>
-          <Link
-            href="/chat"
-            className="flex items-center gap-1 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition-all shadow-sm"
-          >
-            <img src="/ate-sora.jpg" alt="" aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full object-cover object-top ring-1 ring-white/70" />
-            Ask Ate Sora
-          </Link>
         </div>
+        <p className="text-sm text-slate-600">Follow your application and see what to do next</p>
       </div>
 
-      {cachedAt && <p className="text-xs text-amber-800">Last request history refresh: {new Date(cachedAt).toLocaleString()}. Verify status online before pickup or payment.</p>}
-      {requestError && <p role="alert" className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">{requestError}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <div role="status" className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold ${historyConnection === "synced" ? "bg-green-50 text-green-700" : "bg-amber-50 text-amber-800"}`}>
+          <span className={`h-2 w-2 rounded-full ${historyConnection === "synced" ? "bg-green-500" : "bg-amber-500"}`}></span>
+          {historyConnection === "synced" ? "History synced" : historyConnection === "checking" ? "Checking server" : isOnline ? "Server unavailable" : "Connection unverified"}
+        </div>
+        <Link
+          href="/chat"
+          className="flex items-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-sm font-semibold px-4 py-2 rounded-xl transition-all shadow-sm"
+        >
+          <img src="/ate-sora.jpg" alt="" aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full object-cover object-top ring-1 ring-white/70" />
+          Ask Ate Sora
+        </Link>
+      </div>
+
+      {cachedAt && <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">Last refresh: {new Date(cachedAt).toLocaleString()}. Verify status online before pickup or payment.</p>}
+      {requestError && <p role="alert" className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">{requestError}</p>}
 
       {/* Filter tabs */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+      <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
         {["All", "Pending", "Ready for Pickup", "Approved", "Released"].map((tab) => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold transition-all ${
+            className={`shrink-0 px-4 py-2 rounded-full text-sm font-semibold transition-all ${
               activeTab === tab
-                ? "bg-blue-600 text-white shadow-xs"
-                : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                ? "bg-blue-600 text-white shadow-sm"
+                : "bg-slate-100 text-slate-700 hover:bg-slate-200"
             }`}
           >
             {tab}
@@ -246,13 +243,13 @@ export default function RequestsPage() {
 
       {/* Request Cards */}
       {loading ? (
-        <div className="p-12 text-center text-xs text-gray-400">Loading your applications...</div>
+        <div className="p-12 text-center text-sm text-slate-500">Loading your applications...</div>
       ) : filteredRequests.length === 0 ? (
-        <div className="rounded-3xl border border-dashed border-gray-200 p-8 text-center bg-gray-50/50 space-y-3">
-          <ClipboardList className="h-10 w-10 text-gray-300 mx-auto" />
+        <div className="rounded-2xl border border-dashed border-slate-200 p-8 text-center bg-slate-50 space-y-3">
+          <ClipboardList className="h-12 w-12 text-slate-300 mx-auto" />
           <div>
-            <p className="text-sm font-bold text-gray-700">No requests found</p>
-            <p className="text-sm text-gray-600 mt-1">
+            <p className="text-base font-bold text-slate-800">No requests found</p>
+            <p className="text-sm text-slate-600 mt-1.5">
               {activeTab === "All"
                 ? "Start a document request to see its progress here."
                 : "No requests match this filter. Try viewing all requests."}
@@ -261,7 +258,7 @@ export default function RequestsPage() {
           {activeTab === "All" ? (
             <Link
               href="/chat?services=1"
-              className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors"
             >
               Request a Document <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
@@ -269,7 +266,7 @@ export default function RequestsPage() {
             <button
               type="button"
               onClick={() => setActiveTab("All")}
-              className="min-h-11 rounded-xl bg-blue-600 px-4 py-2 text-sm font-bold text-white"
+              className="min-h-[44px] rounded-xl bg-blue-600 hover:bg-blue-700 px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-colors"
             >
               View all requests
             </button>

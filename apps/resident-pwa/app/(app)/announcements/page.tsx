@@ -430,18 +430,22 @@ export default function AnnouncementsPage() {
   const verifiedNews = sourcedArchive.filter(item => item.section === "news");
 
   return (
-    <div className="resident-screen space-y-5 px-3 py-4 pb-7 min-[375px]:px-4">
+    <div className="resident-screen space-y-5 px-4 py-5 pb-7">
       <div className="flex items-center justify-between">
-        <div><h1 className="text-xl font-extrabold text-gray-900">Barangay Updates</h1>
-          <p className="text-xs text-gray-500">Active barangay updates and sourced historical Butuan/Tandang Sora reports</p></div>
-        <button aria-label="Refresh updates" onClick={() => setRefresh((v) => v + 1)} className="rounded-full p-2 text-gray-500 hover:bg-gray-100"><RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /></button>
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Barangay Updates</h1>
+          <p className="text-sm text-slate-600 mt-1">Active barangay updates and sourced historical reports</p>
+        </div>
+        <button aria-label="Refresh updates" onClick={() => setRefresh((v) => v + 1)} className="rounded-full p-2.5 text-slate-500 hover:bg-slate-100">
+          <RefreshCw className={`h-5 w-5 ${loading ? "animate-spin" : ""}`} />
+        </button>
       </div>
-      {errorMessage && <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs text-red-700">Unable to load some updates: {errorMessage}</p>}
-      {applyMessage && <p role="status" className="rounded-xl bg-blue-50 p-3 text-xs text-blue-800">{applyMessage}</p>}
-      <div role="tablist" aria-label="Updates sections" className="grid min-w-0 grid-cols-3 gap-1 rounded-2xl bg-gray-100 p-1">
-        <button id="updates-programs-tab" type="button" role="tab" aria-selected={activeTab === "programs"} aria-controls="updates-programs-panel" onClick={() => setActiveTab("programs")} className={`min-w-0 break-words rounded-xl px-1 py-3 text-[11px] font-semibold leading-tight transition-colors min-[375px]:px-2 min-[375px]:text-xs ${activeTab === "programs" ? "bg-white text-blue-700 shadow-sm" : "text-gray-600"}`}>Programs</button>
-        <button id="updates-organizations-tab" type="button" role="tab" aria-selected={activeTab === "organizations"} aria-controls="updates-organizations-panel" onClick={() => setActiveTab("organizations")} className={`min-w-0 break-words rounded-xl px-1 py-3 text-[11px] font-semibold leading-tight transition-colors min-[375px]:px-2 min-[375px]:text-xs ${activeTab === "organizations" ? "bg-white text-blue-700 shadow-sm" : "text-gray-600"}`}>Organizations</button>
-        <button id="updates-announcements-tab" type="button" role="tab" aria-selected={activeTab === "announcements"} aria-controls="updates-announcements-panel" onClick={() => setActiveTab("announcements")} className={`min-w-0 break-words rounded-xl px-1 py-3 text-[11px] font-semibold leading-tight transition-colors min-[375px]:px-2 min-[375px]:text-xs ${activeTab === "announcements" ? "bg-white text-blue-700 shadow-sm" : "text-gray-600"}`}>Announcements</button>
+      {errorMessage && <p role="alert" className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-700">{errorMessage}</p>}
+      {applyMessage && <p role="status" className="rounded-xl bg-blue-50 border border-blue-200 p-3 text-sm text-blue-800">{applyMessage}</p>}
+      <div role="tablist" aria-label="Updates sections" className="grid min-w-0 grid-cols-3 gap-1.5 rounded-2xl bg-slate-100 p-1">
+        <button id="updates-programs-tab" type="button" role="tab" aria-selected={activeTab === "programs"} aria-controls="updates-programs-panel" onClick={() => setActiveTab("programs")} className={`min-w-0 break-words rounded-xl px-3 py-3 text-sm font-semibold leading-tight transition-colors ${activeTab === "programs" ? "bg-white text-blue-700 shadow-sm" : "text-slate-700"}`}>Programs</button>
+        <button id="updates-organizations-tab" type="button" role="tab" aria-selected={activeTab === "organizations"} aria-controls="updates-organizations-panel" onClick={() => setActiveTab("organizations")} className={`min-w-0 break-words rounded-xl px-3 py-3 text-sm font-semibold leading-tight transition-colors ${activeTab === "organizations" ? "bg-white text-blue-700 shadow-sm" : "text-slate-700"}`}>Organizations</button>
+        <button id="updates-announcements-tab" type="button" role="tab" aria-selected={activeTab === "announcements"} aria-controls="updates-announcements-panel" onClick={() => setActiveTab("announcements")} className={`min-w-0 break-words rounded-xl px-3 py-3 text-sm font-semibold leading-tight transition-colors ${activeTab === "announcements" ? "bg-white text-blue-700 shadow-sm" : "text-slate-700"}`}>Announcements</button>
       </div>
       {activeTab === "programs" && <>
       <section className="rounded-2xl border bg-white p-3">

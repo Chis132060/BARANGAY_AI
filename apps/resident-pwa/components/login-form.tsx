@@ -29,7 +29,7 @@ const loginSchema = z.object({
       (val) => isResidentCode(val) || z.string().email().safeParse(val).success,
       { message: "Enter a valid email address or Resident Code (e.g. BRY-2026-00001)" }
     ),
-  password: z.string().min(1, "Password is required"),
+  password: z.string().min(6, "Password must be at least 6 characters").max(128, "Password must be at most 128 characters"),
 });
 
 type LoginValues = z.infer<typeof loginSchema>;
@@ -141,9 +141,9 @@ export function LoginForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+    <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
       {displayError && (
-        <div className="p-3 text-xs bg-red-100 border border-red-200 text-red-700 rounded-lg font-medium">
+        <div className="p-4 text-sm bg-red-50 border border-red-200 text-red-700 rounded-2xl font-medium">
           {displayError}
         </div>
       )}
@@ -151,7 +151,7 @@ export function LoginForm() {
       <div>
         <label
           htmlFor="username"
-          className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2"
+          className="block text-sm font-semibold text-slate-700 mb-2"
         >
           Email or Resident Code
         </label>
@@ -160,18 +160,18 @@ export function LoginForm() {
           type="text"
           disabled={loading}
           placeholder="you@example.com or BRY-2026-00001"
-          className="w-full rounded-xl border border-gray-200 bg-gray-50/60 px-4 py-3 min-h-12 text-base text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:opacity-50"
+          className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 disabled:opacity-50 min-h-[44px]"
           {...register("username")}
         />
         {errors.username && (
-          <p className="mt-1 text-xs text-red-600 font-medium">{errors.username.message}</p>
+          <p className="mt-1.5 text-sm text-red-600 font-medium">{errors.username.message}</p>
         )}
       </div>
 
       <div>
         <label
           htmlFor="password"
-          className="block text-xs font-bold text-gray-400 uppercase tracking-wider mb-2"
+          className="block text-sm font-semibold text-slate-700 mb-2"
         >
           Password
         </label>
@@ -181,20 +181,20 @@ export function LoginForm() {
             type={showPassword ? "text" : "password"}
             disabled={loading}
             placeholder="••••••••"
-            className="w-full rounded-xl border border-gray-200 bg-gray-50/60 pl-4 pr-11 py-3 min-h-12 text-base text-gray-900 placeholder:text-gray-400 outline-none transition-all focus:bg-white focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600 disabled:opacity-50"
+            className="w-full rounded-2xl border border-slate-300 bg-white pl-4 pr-11 py-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all focus:bg-white focus:ring-2 focus:ring-blue-600 focus:border-blue-600 disabled:opacity-50 min-h-[44px]"
             {...register("password")}
           />
           <button
             type="button"
             disabled={loading}
             onClick={() => setShowPassword((p) => !p)}
-            className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-gray-400 hover:text-gray-600"
+            className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600"
           >
-            {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
           </button>
         </div>
         {errors.password && (
-          <p className="mt-1 text-xs text-red-600 font-medium">{errors.password.message}</p>
+          <p className="mt-1.5 text-sm text-red-600 font-medium">{errors.password.message}</p>
         )}
       </div>
 
@@ -202,7 +202,7 @@ export function LoginForm() {
       <button
         type="submit"
         disabled={loading}
-        className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-xl transition-all shadow-md shadow-blue-500/10 disabled:opacity-50 text-sm mt-2"
+        className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-2xl transition-all shadow-md shadow-blue-500/10 disabled:opacity-50 text-sm mt-2 min-h-[44px]"
       >
         {loading ? (
           <>

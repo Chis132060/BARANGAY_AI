@@ -152,7 +152,7 @@ export function RegisterForm() {
       </div>}
       {step===3&&<div className="space-y-4">
         {input("email","Email address *",{type:"email",required:true,autoComplete:"email",maxLength:254,placeholder:"you@example.com"},"Use an email you can access for confirmation and password recovery.")}
-        <Field name="password" label="Password *" error={errors.password} hint="Use 12–128 characters. Choose a unique password or passphrase.">
+        <Field name="password" label="Password *" error={errors.password} hint="Use 6–128 characters. Choose a strong, unique password.">
           <div className="relative"><input id="password" name="password" type={showPassword?"text":"password"} required autoComplete="new-password" minLength={PASSWORD_MIN} maxLength={PASSWORD_MAX} value={formData.password} onChange={e=>change("password",e.target.value)} aria-invalid={Boolean(errors.password)} aria-describedby={"password-hint"+(errors.password?" password-error":"")} className={control+" pr-14"}/><button type="button" aria-label={showPassword?"Hide password":"Show password"} onClick={()=>setShowPassword(v=>!v)} className="absolute inset-y-0 right-0 flex w-12 items-center justify-center text-slate-600">{showPassword?<EyeOff className="h-5 w-5"/>:<Eye className="h-5 w-5"/>}</button></div>
         </Field>
       </div>}

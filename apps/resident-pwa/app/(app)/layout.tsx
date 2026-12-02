@@ -90,7 +90,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <ConnectionBanner />
       <OfflineSyncRunner />
       <main
-        className={`resident-screen min-h-0 min-w-0 flex-1 ${isChat ? "flex flex-col overflow-hidden" : "overflow-x-hidden overflow-y-auto overscroll-contain"}${hideMainScrollbar ? " no-scrollbar" : ""}`}
+        className={`resident-screen min-h-0 min-w-0 flex-1 ${isChat ? "flex flex-col overflow-hidden" : "overflow-x-hidden overflow-y-auto overscroll-contain"} ${hideMainScrollbar ? "no-scrollbar" : ""}`}
       >
         {children}
       </main>

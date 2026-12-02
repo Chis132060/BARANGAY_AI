@@ -110,8 +110,8 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
     setPaymentReq(req);
     setPayThen(then ?? null);
     setPayStatus(req.payment_status === "Waived" ? "Waived" : "Paid");
-    setPayReference(req.payment_reference || "");
-    setPayNotes(req.payment_notes || "");
+    setPayReference(req.payment_reference ?? "");
+    setPayNotes(req.payment_notes ?? "");
     setPayError("");
     setUnpaidPrompt(null);
   };
@@ -146,10 +146,10 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
     const defaultFee = req.fee_amount !== undefined ? req.fee_amount : (req.document_type?.name?.toLowerCase().includes("indigency") ? 0 : 50);
     setPickupFee(defaultFee);
     setPickupPaymentStatus(defaultFee === 0 ? "Free" : ((req.payment_status as any) || "Unpaid"));
-    setPickupInstructions(req.pickup_instructions || "Please proceed to Window 2 with 1 Valid ID and exact payment.");
+    setPickupInstructions(req.pickup_instructions ?? "Please proceed to Window 2 with 1 Valid ID and exact payment.");
     setPaymentDueDate(req.payment_due_date ? req.payment_due_date.slice(0, 10) : "");
-    setPaymentReference(req.payment_reference || "");
-    setPaymentNotes(req.payment_notes || "");
+    setPaymentReference(req.payment_reference ?? "");
+    setPaymentNotes(req.payment_notes ?? "");
   };
 
   const handleConfirmPickup = async () => {

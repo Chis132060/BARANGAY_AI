@@ -185,17 +185,17 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
   if (submitted) {
     return (
       <section aria-label="Document application confirmation"
-        className="w-full rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-xs space-y-3">
+        className="w-full rounded-2xl border border-emerald-300 bg-emerald-50 p-4 text-sm space-y-3">
         <p className="flex items-center gap-2 font-bold text-emerald-900">
-          <CheckCircle2 className="h-4 w-4" /> Request submitted successfully
+          <CheckCircle2 className="h-5 w-5" /> Request submitted successfully
         </p>
         <p className="text-emerald-900">{catalog?.name} has been sent for review. No payment amount or pickup date is confirmed here.</p>
-        {receiptReference && <div className="rounded-xl bg-white p-3">
+        {receiptReference && <div className="rounded-2xl bg-white p-4">
           <p className="text-xs font-bold text-slate-700">Automatically generated request reference (not a payment receipt)</p>
-          <p className="mt-1 break-all font-mono font-bold text-blue-800">{receiptReference}</p>
-          <button type="button" className="mt-2 rounded-lg border px-3 py-2 text-xs text-blue-800" onClick={() => navigator.clipboard?.writeText(receiptReference)}>Copy reference</button>
+          <p className="mt-1 break-all font-mono font-bold text-sm text-blue-800">{receiptReference}</p>
+          <button type="button" className="mt-3 rounded-xl border border-blue-200 px-4 text-sm font-semibold text-blue-800 min-h-[44px]" onClick={() => navigator.clipboard?.writeText(receiptReference)}>Copy reference</button>
         </div>}
-        <Link href="/requests" className="block rounded-xl bg-emerald-700 px-4 py-3 text-center font-semibold text-white">
+        <Link href="/requests" className="block rounded-2xl bg-emerald-700 px-4 text-center text-sm font-semibold text-white min-h-[44px] flex items-center justify-center">
           Track in My Requests
         </Link>
       </section>
@@ -207,17 +207,17 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
   if (formType === "business") {
     return (
       <section aria-label="Business Clearance appointment guidance"
-        className="w-full rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs space-y-3">
-        <h3 className="font-bold text-amber-950">Business Clearance — In-person process</h3>
+        className="w-full rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm space-y-3">
+        <h3 className="text-sm font-bold text-amber-950">Business Clearance — In-person process</h3>
         <p className="text-amber-900">The current resident app directs Business Clearance to an in-person process. Contact the barangay office to arrange a visit; this form cannot submit Business Clearance online.</p>
         {catalog?.requirements_json && catalog.requirements_json.length > 0 && (
-          <div className="space-y-1">
-            <p className="font-semibold text-amber-950">Catalog requirements:</p>
-            <ul className="list-disc pl-5">{catalog.requirements_json.map((req) => <li key={req}>{req}</li>)}</ul>
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-amber-950">Catalog requirements:</p>
+            <ul className="list-disc pl-5 space-y-1">{catalog.requirements_json.map((req) => <li key={req} className="text-xs">{req}</li>)}</ul>
           </div>
         )}
         <p className="text-amber-900">Confirm requirements, any fees, and your schedule with barangay staff.</p>
-        <Link href="/support" className="block rounded-xl bg-blue-700 px-4 py-3 text-center font-bold text-white">
+        <Link href="/support" className="block rounded-2xl bg-blue-700 px-4 text-center text-sm font-bold text-white min-h-[44px] flex items-center justify-center">
           Contact barangay support
         </Link>
       </section>
@@ -227,17 +227,17 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
   return (
     <section aria-label="Interactive Document Application Form"
       className="w-full min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-sm">
-      <div className="border-b border-blue-100 bg-gradient-to-br from-blue-50 via-white to-white px-3 py-3 sm:px-4">
-        <div className="flex items-start gap-2.5">
-          <span className="shrink-0 rounded-xl bg-blue-600 p-2 text-white shadow-sm">
+      <div className="border-b border-blue-100 bg-gradient-to-br from-blue-50 via-white to-white px-4 py-5">
+        <div className="flex items-start gap-3">
+          <span className="shrink-0 rounded-2xl bg-blue-600 p-2 text-white shadow-sm">
             <FileText className="h-5 w-5" aria-hidden="true" />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-blue-700">Document application</p>
-            <h3 className="mt-0.5 break-words text-base font-extrabold leading-snug text-slate-950">
+            <p className="text-xs font-bold uppercase tracking-wider text-blue-700">DOCUMENT APPLICATION</p>
+            <h3 className="mt-1 break-words text-2xl font-bold text-slate-900">
               {service?.title || title}
             </h3>
-            <p className="mt-1 text-xs leading-relaxed text-slate-600">
+            <p className="mt-1.5 text-sm text-slate-600">
               Fill out the form below. The barangay receives it only after you tap Submit.
             </p>
           </div>
@@ -245,16 +245,16 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
       </div>
 
       {/* Keep the form in Ate Sora's one chat scroll area, not a second modal or viewport. */}
-      <div className="space-y-4 p-3 sm:p-4">
-        {catalogLoading && <p role="status" className="flex items-center gap-2 rounded-xl bg-blue-50 p-3 text-sm text-blue-900">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading current service catalog...
+      <div className="space-y-5 p-4">
+        {catalogLoading && <p role="status" className="flex items-center gap-2 rounded-2xl bg-blue-50 p-4 text-sm text-blue-900">
+          <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> Loading current service catalog...
         </p>}
         {catalogError && (
-          <div role="alert" className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-3">
-            <p className="text-base leading-relaxed text-amber-950">{catalogError} Please try again here. If the service catalog is unavailable, no request has been submitted.</p>
+          <div role="alert" className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+            <p className="text-sm text-amber-950">{catalogError} Please try again here. If the service catalog is unavailable, no request has been submitted.</p>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => void refreshCatalog()}
-                className="min-h-12 rounded-xl bg-blue-700 px-4 text-base font-bold text-white">Retry catalog</button>
+                className="rounded-2xl bg-blue-700 px-4 text-sm font-bold text-white min-h-[44px]">Retry catalog</button>
 
             </div>
           </div>
@@ -262,29 +262,29 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
 
         {catalog && (
           <form onSubmit={submit} className="space-y-5">
-            {catalog.description && <p className="rounded-xl bg-slate-50 p-3 text-sm leading-relaxed text-slate-700">{catalog.description}</p>}
+            {catalog.description && <p className="rounded-2xl bg-slate-50 p-4 text-sm text-slate-700">{catalog.description}</p>}
             <div>
-              <label htmlFor={`chat-purpose-${instanceId}-${catalog.id}`} className="mb-2 block text-base font-bold text-slate-900">
+              <label htmlFor={`chat-purpose-${instanceId}-${catalog.id}`} className="mb-2 block text-sm font-bold text-slate-900">
                 <span className="mr-2 inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-xs text-blue-800">1</span>
                 Purpose / Layunin <span className="text-red-600">*</span>
               </label>
               <textarea id={`chat-purpose-${instanceId}-${catalog.id}`} required rows={3} maxLength={2000}
                 value={purpose} onChange={event => setPurpose(event.target.value)}
-                className="block min-h-24 w-full resize-y rounded-2xl border border-slate-300 bg-white px-4 py-4 text-base leading-relaxed text-slate-900 outline-none placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                className="block w-full resize-y rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 outline-none placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 min-h-[88px]"
                 placeholder="Why do you need this document?" />
               <p className="mt-1.5 text-right text-xs text-slate-500">{purpose.length}/2000 characters</p>
             </div>
 
             <fieldset>
-              <legend className="mb-2 text-base font-bold text-slate-900">
+              <legend className="mb-2 text-sm font-bold text-slate-900">
                 <span className="mr-2 inline-flex h-6 w-6 items-center justify-center rounded-full bg-blue-100 text-xs text-blue-800">2</span>
                 Requirements and documents
               </legend>
-              <p className="mb-3 text-sm leading-relaxed text-slate-600">
+              <p className="mb-3 text-sm text-slate-600">
                 Reuse an ID or your verified resident profile already on file, if available. Staff will review evidence. Additional uploads: PDF/JPG/PNG, 4 MB combined maximum.
               </p>
               {catalog.requirements_json.length === 0 && (
-                <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600">No attachments are listed for this document.</p>
+                <p className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">No attachments are listed for this document.</p>
               )}
               <div className="space-y-3">
                 {catalog.requirements_json.map((requirement, index) => {
@@ -293,7 +293,7 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
                   return (
                     <div key={requirement} className={`rounded-2xl border p-4 ${file ? "border-emerald-200 bg-emerald-50/40" : "border-slate-200 bg-white"}`}>
                       <div className="mb-2 flex items-start justify-between gap-2">
-                        <label htmlFor={inputId} className="text-base font-bold text-slate-900">
+                        <label htmlFor={inputId} className="text-sm font-bold text-slate-900">
                           {requirement} <span className="text-red-600" aria-label="required">*</span>
                         </label>
                         {file && <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
@@ -301,44 +301,44 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
                         </span>}
                       </div>
                       {savedIdType && isValidIdRequirement(requirement) && (
-                        <div className="mb-3 space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-3 text-base text-blue-900">
-                          <label className="flex min-h-12 items-center gap-3 font-semibold">
-                            <input type="radio" name={`id-choice-${inputId}`} checked={useSavedId} onChange={() => setUseSavedId(true)} />
+                        <div className="mb-3 space-y-3 rounded-2xl border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+                          <label className="flex items-center gap-3 font-semibold min-h-[44px]">
+                            <input type="radio" name={`id-choice-${inputId}`} checked={useSavedId} onChange={() => setUseSavedId(true)} className="h-4 w-4" />
                             Use my registered ID ({savedIdType}) — no new upload
                           </label>
-                          <label className="flex min-h-12 items-center gap-3">
-                            <input type="radio" name={`id-choice-${inputId}`} checked={!useSavedId} onChange={() => setUseSavedId(false)} />
+                          <label className="flex items-center gap-3 min-h-[44px]">
+                            <input type="radio" name={`id-choice-${inputId}`} checked={!useSavedId} onChange={() => setUseSavedId(false)} className="h-4 w-4" />
                             Upload a different/current ID
                           </label>
-                          <p>Staff will check your original registration ID without copying or exposing its photo. If it expired, upload an updated ID.</p>
+                          <p className="text-xs">Staff will check your original registration ID without copying or exposing its photo. If it expired, upload an updated ID.</p>
                         </div>
                       )}
                       {hasApprovedAddress && isResidencyProofRequirement(requirement) && (
-                        <fieldset className="mb-3 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-                          <legend className="text-sm font-bold text-emerald-900">Verified resident profile found</legend>
-                          <label className="flex min-h-12 items-center gap-3 text-base font-semibold text-emerald-950">
-                            <input type="radio" name={`proof-choice-${inputId}`} checked={useApprovedAddress} onChange={() => setUseApprovedAddress(true)} />
+                        <div className="mb-3 space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+                          <p className="text-sm font-bold text-emerald-900">Verified resident profile found</p>
+                          <label className="flex items-center gap-3 text-sm font-semibold text-emerald-950 min-h-[44px]">
+                            <input type="radio" name={`proof-choice-${inputId}`} checked={useApprovedAddress} onChange={() => setUseApprovedAddress(true)} className="h-4 w-4" />
                             Use my registered barangay address
                           </label>
-                          <label className="flex min-h-12 items-center gap-3 text-base text-slate-900">
-                            <input type="radio" name={`proof-choice-${inputId}`} checked={!useApprovedAddress} onChange={() => setUseApprovedAddress(false)} />
+                          <label className="flex items-center gap-3 text-sm text-slate-900 min-h-[44px]">
+                            <input type="radio" name={`proof-choice-${inputId}`} checked={!useApprovedAddress} onChange={() => setUseApprovedAddress(false)} className="h-4 w-4" />
                             Upload additional proof of residency
                           </label>
-                          <p className="text-sm text-emerald-900">This is not an issued certificate. Staff will check your address and can request more evidence.</p>
-                        </fieldset>
+                          <p className="text-xs text-emerald-900">This is not an issued certificate. Staff will check your address and can request more evidence.</p>
+                        </div>
                       )}
                       {!(savedIdType && useSavedId && isValidIdRequirement(requirement)) &&
                        !(hasApprovedAddress && useApprovedAddress && isResidencyProofRequirement(requirement)) && <label htmlFor={inputId}
-                        className="flex min-h-[64px] cursor-pointer items-center gap-3 rounded-xl border border-dashed border-blue-300 bg-blue-50/60 p-3 transition-colors hover:bg-blue-100 focus-within:ring-2 focus-within:ring-blue-500">
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-blue-700">
+                        className="flex cursor-pointer items-center gap-3 rounded-2xl border-2 border-dashed border-blue-300 bg-blue-50/60 p-4 transition-colors hover:bg-blue-100 hover:border-blue-400 focus-within:ring-2 focus-within:ring-blue-500 focus-within:border-blue-500 min-h-[64px]">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-blue-700 shadow-sm">
                           <UploadCloud className="h-5 w-5" aria-hidden="true" />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block text-base font-semibold text-blue-800">{file ? "Change file" : "Tap to upload"}</span>
-                          <span className="block break-all text-sm text-slate-600">{file ? file.name : "PDF, JPG or PNG · 4 MB combined"}</span>
+                          <span className="block text-sm font-semibold text-blue-800">{file ? "Change file" : "Tap to upload"}</span>
+                          <span className="block break-all text-xs text-slate-600">{file ? file.name : "PDF, JPG or PNG · 4 MB combined"}</span>
                         </span>
                         <input id={inputId} type="file" required={!file} accept=".pdf,.jpg,.jpeg,.png"
-                          className="sr-only"
+                          className="absolute opacity-0 pointer-events-none w-0 h-0"
                           onChange={event => {
                             const selected = event.target.files?.[0];
                             if (selected && (selected.size === 0 || selected.size > 4_000_000 ||
@@ -362,25 +362,25 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
               </div>
             </fieldset>
 
-            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3">
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
               <div className="flex items-start gap-2">
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-800" aria-hidden="true" />
-                <p className="text-xs leading-relaxed text-amber-950">
+                <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-amber-800" aria-hidden="true" />
+                <p className="text-sm text-amber-950">
                   <strong>Before you submit:</strong> Fees and pickup schedules are confirmed by barangay staff.
                   No payment is collected in this form.
                 </p>
               </div>
             </div>
-            {!isOnline && <p role="status" className="flex items-start gap-2 rounded-xl bg-slate-100 p-3 text-xs text-slate-700">
-              <WifiOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+            {!isOnline && <p role="status" className="flex items-start gap-2 rounded-2xl bg-slate-100 p-4 text-sm text-slate-700">
+              <WifiOff className="h-5 w-5 shrink-0" aria-hidden="true" />
               Your device appears offline. This chat form cannot save attachments offline.
               Use the full-page form to save a draft and submit when connected.
             </p>}
-            {submitError && <p role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />{submitError}
+            {submitError && <p role="alert" className="flex items-start gap-2 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />{submitError}
             </p>}
             <button type="submit" disabled={submitting}
-              className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-blue-700 px-4 py-4 text-base font-bold text-white shadow-sm transition-colors hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-700 px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:opacity-50 min-h-[44px]">
               {submitting ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <Send className="h-5 w-5" aria-hidden="true" />}
               {submitting ? "Submitting request..." : "Submit Document Request"}
             </button>

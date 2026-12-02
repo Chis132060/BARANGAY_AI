@@ -23,7 +23,7 @@ export function TopBar() {
 
   return (
     <header className="sticky top-0 z-40 flex h-14 items-center justify-between gap-3 border-b border-slate-100 bg-white px-4 shadow-sm">
-      <Link href="/home" className="flex min-w-0 items-center gap-2.5 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">
+      <Link href="/home" className="flex min-w-0 items-center gap-2.5 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600">
         <img src="/logo.png" alt="Barangay Logo" className="h-8 w-auto shrink-0 object-contain" />
         <span className="truncate text-base font-bold tracking-tight text-slate-900">Smart Barangay</span>
       </Link>
