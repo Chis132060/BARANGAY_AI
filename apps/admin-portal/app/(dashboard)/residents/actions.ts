@@ -88,25 +88,22 @@ export async function fetchResidents(search = "", filter = "All"): Promise<Resid
     return matchesSearch && matchesCategory;
   });
 
+  const linkedUserIds = new Set<string>(filtered.map((resident: any) => resident.user_id).filter((id: unknown): id is string => typeof id === "string" && id.length > 0));
   const avatarByUserId = new Map<string, string>();
-  const linkedUserIds = new Set(
-    filtered.map((resident: any) => resident.user_id).filter((id: unknown): id is string => typeof id === "string" && id.length > 0)
-  );
-  if (linkedUserIds.size > 0) {
-    try {
-      const admin = createAdminClient();
-      const { data: authUsers } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
-      for (const u of authUsers?.users || []) {
-        if (!linkedUserIds.has(u.id)) continue;
-        const avatar = u.user_metadata?.avatar_url;
-        if (typeof avatar === "string" && avatar.startsWith("https://")) {
-          avatarByUserId.set(u.id, avatar);
-        }
-      }
-    } catch {
-      // Optional avatar lookup must never block loading the resident registry.
+  try {
+    const admin = createAdminClient();
+    const ids = Array.from(linkedUserIds);
+    for (let offset = 0; offset < ids.length; offset += 10) {
+      await Promise.all(ids.slice(offset, offset + 10).map(async (id) => {
+        try {
+          const { data, error } = await admin.auth.admin.getUserById(id);
+          if (error) { console.warn("Avatar lookup failed:", error.message); return; }
+          const avatar = data?.user?.user_metadata?.avatar_url;
+          if (typeof avatar === "string" && avatar.startsWith("https://")) avatarByUserId.set(id, avatar);
+        } catch { console.warn("Avatar lookup failed"); }
+      }));
     }
-  }
+  } catch { console.warn("Avatar client unavailable"); }
 
   // Cast address relation response object safely
   return filtered.sort((a: any,b: any) => String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || "")) || String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(a.id).localeCompare(String(b.id))).map((res: any) => ({
