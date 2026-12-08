@@ -3,7 +3,6 @@
 import React, { useRef, useState, useEffect, useCallback } from "react";
 import { Camera, X, Check, RefreshCw } from "lucide-react";
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { assessCapture } = require("../../lib/capture-quality.cjs");
 
 interface CameraCaptureProps {

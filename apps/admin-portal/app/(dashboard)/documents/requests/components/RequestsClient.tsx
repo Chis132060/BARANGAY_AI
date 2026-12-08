@@ -1,14 +1,17 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
-import { Filter, FileText, AlertCircle, X } from "lucide-react";
+import { FileText, AlertCircle, X, Search } from "lucide-react";
 import { RequestsTable } from "./RequestsTable";
 import type { DocumentRequestItem } from "../../actions";
+import type { DocumentTemplateSettings } from "@/lib/template-settings-schema";
+import { formatRequestReference } from "@/lib/request-receipt";
 import { createClient } from "@/lib/supabase/client";
 import { PageHeader } from "@/components/ui/PageHeader";
 
 interface RequestsClientProps {
   initialRequests: DocumentRequestItem[];
+  initialTemplateSettings?: DocumentTemplateSettings;
   onRefresh: (status: string) => Promise<DocumentRequestItem[]>;
   onUpdateStatus: (
     id: string,
@@ -35,16 +38,10 @@ interface RequestsClientProps {
 
 const STATUS_TABS = ["All", "Pending", "Approved", "Ready for Pickup", "Released", "Completed", "Rejected"] as const;
 
-const STAT_CONFIG: { status: string; label: string; color: string; dot: string }[] = [
-  { status: "Pending",        label: "Pending",       color: "bg-amber-100 text-amber-800 border-amber-200",   dot: "bg-amber-400" },
-  { status: "Approved",       label: "Approved",      color: "bg-indigo-100 text-indigo-800 border-indigo-200", dot: "bg-indigo-400" },
-  { status: "Ready for Pickup", label: "Ready",       color: "bg-emerald-100 text-emerald-800 border-emerald-200", dot: "bg-emerald-400" },
-  { status: "Released",       label: "Released",      color: "bg-purple-100 text-purple-800 border-purple-200", dot: "bg-purple-400" },
-];
-
-export function RequestsClient({ initialRequests, onRefresh, onUpdateStatus, onVerifyPayment, onRecordPayment }: RequestsClientProps) {
+export function RequestsClient({ initialRequests, initialTemplateSettings, onRefresh, onUpdateStatus, onVerifyPayment, onRecordPayment }: RequestsClientProps) {
   const [requests, setRequests] = useState<DocumentRequestItem[]>(initialRequests);
   const [filter, setFilter] = useState("All");
+  const [searchQuery, setSearchQuery] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Live counts per status from all requests (always use "All" base for counts)
@@ -70,6 +67,23 @@ export function RequestsClient({ initialRequests, onRefresh, onUpdateStatus, onV
     }
     return counts;
   }, [allRequests]);
+
+  const displayedRequests = useMemo(() => {
+    const activeSearch = searchQuery.trim();
+    if (!activeSearch) return requests;
+    const q = activeSearch.toLowerCase();
+    const compact = activeSearch.replace(/\s/g, "").toLowerCase();
+    return requests.filter((req) => {
+      const residentName = req.resident ? `${req.resident.first_name} ${req.resident.last_name}`.toLowerCase() : "";
+      const docName = (req.document_type?.name || "").toLowerCase();
+      return (
+        formatRequestReference(req.id).toLowerCase().includes(compact) ||
+        req.id.toLowerCase().includes(q) ||
+        residentName.includes(q) ||
+        docName.includes(q)
+      );
+    });
+  }, [requests, searchQuery]);
 
   async function handleFilterChange(newFilter: string) {
     setFilter(newFilter);
@@ -125,50 +139,48 @@ export function RequestsClient({ initialRequests, onRefresh, onUpdateStatus, onV
         </div>
       )}
 
-      {/* Status Summary Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {STAT_CONFIG.map(({ status, label, color, dot }) => (
-          <button
-            key={status}
-            onClick={() => handleFilterChange(status)}
-            className={`flex items-center justify-between p-3 rounded-xl border text-xs font-semibold transition-all hover:shadow-sm ${
-              filter === status ? `${color} shadow-xs` : "bg-card border-border text-muted-foreground hover:bg-muted/40"
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <span className={`h-2 w-2 rounded-full ${dot}`} />
-              {label}
-            </div>
-            <span className="font-extrabold text-sm tabular-nums">{statusCounts[status] ?? 0}</span>
-          </button>
-        ))}
-      </div>
+      {/* Clean Single-Row Search & Status Dropdown Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="search"
+              aria-label="Search document requests"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search resident name, TS12-..., or document..."
+              autoComplete="off"
+              className="w-full rounded-xl border border-border bg-card pl-9 pr-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+            />
+          </div>
 
-      {/* Filter Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        <Filter className="h-4 w-4 text-muted-foreground shrink-0" />
-        {STATUS_TABS.map((tab) => (
-          <button
-            key={tab}
-            onClick={() => handleFilterChange(tab)}
-            className={`shrink-0 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
-              filter === tab
-                ? "bg-primary text-primary-foreground shadow-xs"
-                : "bg-muted/60 hover:bg-muted text-muted-foreground border border-transparent hover:border-border"
-            }`}
+          <select
+            aria-label="Filter requests by status"
+            value={filter}
+            onChange={(e) => void handleFilterChange(e.target.value)}
+            className="rounded-xl border border-border bg-card px-3.5 py-2 text-sm font-semibold text-foreground outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
           >
-            {tab}
-            {tab !== "All" && (statusCounts[tab] ?? 0) > 0 && (
-              <span className="ml-1.5 text-[10px] font-extrabold opacity-70">
-                {statusCounts[tab]}
-              </span>
-            )}
-          </button>
-        ))}
+            {STATUS_TABS.map((tab) => {
+              const count = tab === "All" ? allRequests.length : (statusCounts[tab] ?? 0);
+              return (
+                <option key={tab} value={tab}>
+                  {tab === "All" ? `All Requests (${count})` : `${tab} (${count})`}
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
+        <p className="text-xs font-medium text-muted-foreground">
+          Showing {displayedRequests.length} of {allRequests.length} request(s)
+        </p>
       </div>
 
       <RequestsTable
-        requests={requests}
+        requests={displayedRequests}
+        searchQuery={searchQuery}
+        initialTemplateSettings={initialTemplateSettings}
         onAction={handleAction}
         onRecordPayment={async (requestId, input) => {
           setErrorMsg(null);

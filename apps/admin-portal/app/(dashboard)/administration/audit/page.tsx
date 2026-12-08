@@ -1,3 +1,6 @@
+import { redirect } from "next/navigation";
+import { createClient } from "@/lib/supabase/server";
+import { checkUserPermission } from "../rbac-actions";
 import { fetchAuditLogs } from "../actions";
 import { AuditTable } from "./components/AuditTable";
 
@@ -7,6 +10,11 @@ export const metadata = {
 };
 
 export default async function AuditPage() {
+  const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !(await checkUserPermission(user.id, "administration", "canView"))) {
+    redirect("/dashboard");
+  }
   const logs = await fetchAuditLogs();
 
   return (

@@ -68,7 +68,7 @@ function isPersonalSafetyDisclosure(message: string): boolean {
 }
 
 export function isServiceInformationQuestion(message: string): boolean {
-  return /(?:^|[^a-z])(?:serbisyo|services?|dokumento|documents?|requirements?|rekisitos|kinahanglan|kailangan|paano|pagkuha|how to apply)(?:$|[^a-z])/i.test(message);
+  return /(?:^|[^a-z])(?:serbisyo|services?|dokumento|documents?|requirements?|rekisitos|kinahanglan|kailangan|paano|pagkuha|how to apply|barangay id|resident id|resident certificate|good moral|jobseeker|solo parent|low income|fencing|construction clearance|late registration|civil registry)(?:$|[^a-z])/i.test(message);
 }
 
 export function isWrongBarangayQuestion(message: string): boolean {
@@ -102,7 +102,7 @@ async function loadServiceCatalog(supabase: any): Promise<Service[] | null> {
 }
 
 function relevantServices(services: Service[], terms: string[]): Service[] {
-  if (!terms.length) return services.slice(0, 6);
+  if (!terms.length) return services.slice(0, 20);
   // Prefer the best matching title. A query for Certificate of Indigency
   // must not return Certificate of Residency just because both share "Certificate".
   const ranked = services.map(service => ({
@@ -110,7 +110,7 @@ function relevantServices(services: Service[], terms: string[]): Service[] {
     score: terms.filter(term => safeText(service.name).toLowerCase().includes(term)).length,
   })).filter(item => item.score > 0).sort((a, b) => b.score - a.score);
   const best = ranked[0]?.score ?? 0;
-  return ranked.filter(item => item.score === best).slice(0, 5).map(item => item.service);
+  return ranked.length ? ranked.filter(item => item.score === best).slice(0, 8).map(item => item.service) : services.slice(0, 20);
 }
 
 function serviceBlock(service: Service, lang: Language): string {
@@ -271,15 +271,27 @@ export async function getVerifiedPolicyAnswer(
       item.scope.startsWith("Staff-published barangay"));
     const cityPolicies = items.filter(item =>
       item.scope.startsWith("Butuan City-wide"));
-    const selected = [...barangayPolicies, ...cityPolicies]
-      .sort((a, b) => {
-        const number = (value: string) => {
-          const match = value.match(/(?:Ordinance|ordinance|ORD)[^0-9]*([0-9]{4})/);
-          return match ? Number(match[1]) : 0;
-        };
-        return Number(b.scope === "Barangay Tandang Sora") - Number(a.scope === "Barangay Tandang Sora")
-          || number(b.title) - number(a.title) || a.title.localeCompare(b.title);
-      }).slice(0, 10);
+    const sortedCandidates = [...barangayPolicies, ...cityPolicies].sort((a, b) => {
+      const number = (value: string) => {
+        const match = value.match(/(?:Ordinance|ordinance|ORD)[^0-9]*([0-9]{4})/);
+        return match ? Number(match[1]) : 0;
+      };
+      const isCodeIndex = (item: GroundedItem) => item.citation.startsWith("Butuan City code index:");
+      return Number(b.scope === "Barangay Tandang Sora") - Number(a.scope === "Barangay Tandang Sora")
+        || Number(isCodeIndex(a)) - Number(isCodeIndex(b))
+        || number(b.title) - number(a.title)
+        || a.title.localeCompare(b.title);
+    });
+    const seenKeys = new Set<string>();
+    const selected: GroundedItem[] = [];
+    for (const item of sortedCandidates) {
+      const ordMatch = item.title.match(/\b(\d{4}-\d{4})\b/);
+      const key = ordMatch ? `ord:${ordMatch[1]}` : `title:${item.title.toLowerCase()}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      selected.push(item);
+      if (selected.length >= 10) break;
+    }
     if (selected.length) {
       const localCount = barangayPolicies.length;
       const intro = language === "en"

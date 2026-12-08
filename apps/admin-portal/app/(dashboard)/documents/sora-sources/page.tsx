@@ -120,55 +120,78 @@ export default function SoraSourcesPage() {
         {canCreate && <button onClick={() => openForm()} className="min-h-11 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white">Add official source</button>}
         <button onClick={() => void reload()} className="min-h-11 rounded-xl border bg-white px-4 text-sm">Refresh</button>
       </div>
-      {form && <section className={boxStyle}>
-        <h2 className="font-bold">{form.id ? "Edit official source" : "New official source"}</h2>
-        <p className="mt-1 text-xs text-slate-600">Edits become Archived until re-approved. Publish is a separate approval action.</p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <label className="text-xs font-semibold">Title
-            <input value={form.title} onChange={e => setForm(v => v && ({...v,title:e.target.value}))} maxLength={180} className={inputStyle + " mt-1"} />
+      {form && <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="sora-source-modal-title"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+        onClick={(e) => { if (e.target === e.currentTarget && !busy) { setForm(null); setChecked(false); } }}
+      >
+        <section className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+          <div className="flex items-start justify-between gap-3 border-b pb-3">
+            <div>
+              <h2 id="sora-source-modal-title" className="text-lg font-bold text-slate-900">
+                {form.id ? "Edit official source" : "New official source"}
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">Edits become Archived until re-approved. Publish is a separate approval action.</p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close modal"
+              disabled={busy}
+              onClick={() => { setForm(null); setChecked(false); }}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800 disabled:opacity-40"
+            >
+              ×
+            </button>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <label className="text-xs font-semibold">Title
+              <input value={form.title} onChange={e => setForm(v => v && ({...v,title:e.target.value}))} maxLength={180} className={inputStyle + " mt-1"} />
+            </label>
+            <label className="text-xs font-semibold">Official .gov.ph source URL
+              <input type="url" value={form.source_url} onChange={e => setForm(v => v && ({...v,source_url:e.target.value}))} className={inputStyle + " mt-1"} />
+            </label>
+            <label className="text-xs font-semibold">Authority and jurisdiction
+              <select className={inputStyle + " mt-1"} value={form.authority}
+                onChange={e => {
+                  const authority = e.target.value as OfficialSource["authority"];
+                  const jurisdiction_scope = authority === "national_law" || authority === "government_program"
+                    ? "philippines"
+                    : authority === "city_code_index" || authority === "city_service"
+                      ? "butuan_city" : "tandang_sora_butuan";
+                  setForm(v => v && ({ ...v, authority, jurisdiction_scope }));
+                }}>
+                <option value="national_law">National law (Philippines)</option>
+                <option value="city_code_index">Butuan City code/index</option>
+                <option value="government_program">DSWD / national assistance program (not an ordinance)</option>
+                <option value="city_service">Butuan City social welfare service or resolution</option>
+                <option value="barangay_policy">Tandang Sora barangay-issued policy (signed, reviewed source required)</option>
+              </select>
+            </label>
+            <label className="text-xs font-semibold">Search phrases, comma-separated
+              <input value={keywordText} onChange={e => setKeywordText(e.target.value)} className={inputStyle + " mt-1"} placeholder="reklamo, away, mediation" />
+            </label>
+          </div>
+          <label className="mt-3 block text-xs font-semibold">Verified summary and guidance for residents
+            <textarea rows={6} value={form.summary} maxLength={3500}
+              onChange={e => setForm(v => v && ({...v,summary:e.target.value}))}
+              className={inputStyle + " mt-1"} />
           </label>
-          <label className="text-xs font-semibold">Official .gov.ph source URL
-            <input type="url" value={form.source_url} onChange={e => setForm(v => v && ({...v,source_url:e.target.value}))} className={inputStyle + " mt-1"} />
+          <label className="mt-3 flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} className="mt-1" />
+            I reviewed the original source, its current status and jurisdiction, and checked this summary.
           </label>
-          <label className="text-xs font-semibold">Authority and jurisdiction
-            <select className={inputStyle + " mt-1"} value={form.authority}
-              onChange={e => {
-                const authority = e.target.value as OfficialSource["authority"];
-                const jurisdiction_scope = authority === "national_law" || authority === "government_program"
-                  ? "philippines"
-                  : authority === "city_code_index" || authority === "city_service"
-                    ? "butuan_city" : "tandang_sora_butuan";
-                setForm(v => v && ({ ...v, authority, jurisdiction_scope }));
-              }}>
-              <option value="national_law">National law (Philippines)</option>
-              <option value="city_code_index">Butuan City code/index</option>
-              <option value="government_program">DSWD / national assistance program (not an ordinance)</option>
-              <option value="city_service">Butuan City social welfare service or resolution</option>
-              <option value="barangay_policy">Tandang Sora barangay-issued policy (signed, reviewed source required)</option>
-            </select>
-          </label>
-          <label className="text-xs font-semibold">Search phrases, comma-separated
-            <input value={keywordText} onChange={e => setKeywordText(e.target.value)} className={inputStyle + " mt-1"} placeholder="reklamo, away, mediation" />
-          </label>
-        </div>
-        <label className="mt-3 block text-xs font-semibold">Verified summary and guidance for residents
-          <textarea rows={6} value={form.summary} maxLength={3500}
-            onChange={e => setForm(v => v && ({...v,summary:e.target.value}))}
-            className={inputStyle + " mt-1"} />
-        </label>
-        <label className="mt-3 flex items-start gap-2 text-sm">
-          <input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} className="mt-1" />
-          I reviewed the original source, its current status and jurisdiction, and checked this summary.
-        </label>
-        <div className="mt-4 flex gap-2">
-          <button disabled={busy || !checked} className="min-h-11 rounded-xl bg-blue-600 px-4 text-sm font-bold text-white disabled:opacity-40"
-            onClick={() => void run(async () => {
-              await saveSoraSource({ ...form, keywords: keywordText.split(",").map(s => s.trim()).filter(Boolean) });
-              setForm(null); setChecked(false);
-            }, "Saved as Archived. An approver must Publish it before Ate Sora uses it.")}>Save for approval</button>
-          <button className="min-h-11 rounded-xl border px-4 text-sm" onClick={() => setForm(null)}>Cancel</button>
-        </div>
-      </section>}
+          <div className="mt-5 flex justify-end gap-2 border-t pt-4">
+            <button type="button" className="min-h-11 rounded-xl border px-4 text-sm" onClick={() => { setForm(null); setChecked(false); }}>Cancel</button>
+            <button type="button" disabled={busy || !checked} className="min-h-11 rounded-xl bg-blue-600 px-4 text-sm font-bold text-white disabled:opacity-40"
+              onClick={() => void run(async () => {
+                await saveSoraSource({ ...form, keywords: keywordText.split(",").map(s => s.trim()).filter(Boolean) });
+                setForm(null); setChecked(false);
+              }, "Saved as Archived. An approver must Publish it before Ate Sora uses it.")}>Save for approval</button>
+          </div>
+        </section>
+      </div>}
       {visible.map(s => <article key={s.id} className={boxStyle}>
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="min-w-0 flex-1">

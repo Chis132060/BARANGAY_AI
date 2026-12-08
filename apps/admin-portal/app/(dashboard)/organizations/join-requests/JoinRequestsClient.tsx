@@ -50,7 +50,7 @@ export function JoinRequestsClient({initialRequests}: {initialRequests: JoinAppl
             Reject with Reason
           </button>
         </div>
-        <p className="text-xs text-slate-600">Check the actual resident account, group eligibility, and organization's active status before approval.</p>
+        <p className="text-xs text-slate-600">Check the actual resident account, group eligibility, and organization&apos;s active status before approval.</p>
       </div>}
       {item.status!=="Pending"&&item.reason&&<p className="text-sm text-slate-700">Staff note: {item.reason}</p>}
     </article>)}

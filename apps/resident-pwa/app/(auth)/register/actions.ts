@@ -2,7 +2,6 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { v4 as uuidv4 } from "uuid";
-// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { registrationFieldErrors, validateIdFile, MAX_ID_BYTES } = require("../../../lib/registration-validation.cjs");
 const { inspectImage } = require("../../../lib/id-image-validation.cjs");
 

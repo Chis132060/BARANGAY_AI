@@ -2,6 +2,8 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { checkUserPermission } from "../administration/rbac-actions";
+import { writeTemplateSettings } from "@/lib/template-settings";
+import { revalidatePath } from "next/cache";
 
 export interface PurokStats {
   purok_id: string;
@@ -151,15 +153,28 @@ export async function fetchPrecincts(): Promise<PrecinctItem[]> {
   return (data || []) as any[] as PrecinctItem[];
 }
 
+function isMissingPresidentNameColumn(message?: string | null): boolean {
+  return Boolean(message && /president_name/i.test(message) && /(column|schema cache)/i.test(message));
+}
+
 export async function fetchPurokStats(): Promise<PurokStats[]> {
   const supabase = createClient();
 
-  // Fetch puroks with leader info
-  const { data: puroks, error: purokErr } = await supabase
+  // Fetch puroks with leader info; fall back if optional president_name column is absent
+  let { data: puroks, error: purokErr } = await supabase
     .from("puroks")
     .select(`id, name, leader_id, president_name, leader:residents(first_name, last_name)`);
 
-  if (purokErr || !puroks) return [];
+  if (purokErr && isMissingPresidentNameColumn(purokErr.message)) {
+    const fallback = await supabase
+      .from("puroks")
+      .select(`id, name, leader_id, leader:residents(first_name, last_name)`);
+    puroks = fallback.data as any;
+    purokErr = fallback.error;
+  }
+
+  if (purokErr) throw new Error(purokErr.message);
+  if (!puroks) return [];
 
   // For each purok, count households and residents linked via addresses.purok_id
   const stats = await Promise.all(
@@ -201,26 +216,33 @@ export async function savePurok(
 ) {
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error("Unauthorized");
-
-  if (id) {
-    const { error } = await supabase
-      .from("puroks")
-      .update({ name, leader_id: leaderId || null, president_name: presidentName || null })
-      .eq("id", id);
-    if (error) throw new Error(error.message);
-  } else {
-    const { error } = await supabase
-      .from("puroks")
-      .insert({ name, leader_id: leaderId || null, president_name: presidentName || null });
-    if (error) throw new Error(error.message);
+  const requiredAction = id ? "canEdit" : "canCreate";
+  if (!user || !(await checkUserPermission(user.id, "community", requiredAction))) {
+    throw new Error(id ? "Insufficient permissions to edit a purok" : "Insufficient permissions to create a purok");
   }
+  const normalizedName = name.trim();
+  if (!normalizedName) throw new Error("Purok name is required.");
+
+  const basePayload = { name: normalizedName, leader_id: leaderId || null };
+  const fullPayload = { ...basePayload, president_name: presidentName || null };
+
+  const runWrite = async (payload: Record<string, unknown>) => {
+    return id
+      ? supabase.from("puroks").update(payload).eq("id", id)
+      : supabase.from("puroks").insert(payload);
+  };
+
+  let { error } = await runWrite(fullPayload);
+  if (error && isMissingPresidentNameColumn(error.message)) {
+    ({ error } = await runWrite(basePayload));
+  }
+  if (error) throw new Error(error.message);
 
   await supabase.from("transactions").insert({
     user_id: user.id,
     module: "Purok",
     action: id ? "Update" : "Create",
-    description: `Purok "${name}" ${id ? "updated" : "created"}.`,
+    description: `Purok "${normalizedName}" ${id ? "updated" : "created"}.`,
   });
 
   return { success: true };
@@ -300,4 +322,31 @@ export async function deletePurok(id: string) {
   if (error) throw new Error(error.message);
   await supabase.from("audit_logs").insert({ user_id: user.id, action: "DELETE_PUROK", module: "community", details: { id } });
   return { success: true };
+}
+
+export async function saveGovernanceHeaderName(input: {
+  role: "captain" | "secretary";
+  name: string;
+}) {
+  const { supabase, user } = await communityGuard("canEdit");
+  const cleanName = input.name.trim().slice(0, 120);
+  if (cleanName.length < 3) {
+    throw new Error("Enter the full official name (at least 3 characters).");
+  }
+  if (input.role === "captain") {
+    await writeTemplateSettings({ captain_name: cleanName });
+  } else {
+    await writeTemplateSettings({ secretary_name: cleanName });
+  }
+  await supabase.from("audit_logs").insert({
+    user_id: user.id,
+    action: "UPDATE_BARANGAY_SIGNATORY",
+    module: "community",
+    details: { role: input.role, name: cleanName },
+  });
+  revalidatePath("/community/officials");
+  revalidatePath("/administration/settings");
+  revalidatePath("/documents/requests");
+  revalidatePath("/documents/certificates");
+  return { success: true, name: cleanName };
 }

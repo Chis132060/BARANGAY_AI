@@ -9,6 +9,7 @@ export default function PurokPage() {
   const [puroks, setPuroks] = useState<PurokStats[]>([]);
   const [residents, setResidents] = useState<ResidentListItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [current, setCurrent] = useState<{ id?: string; name: string; leaderId: string }>({ name: "", leaderId: "" });
   const [saving, setSaving] = useState(false);
@@ -17,10 +18,17 @@ export default function PurokPage() {
 
   async function load() {
     setLoading(true);
-    const [data, residentList] = await Promise.all([fetchPurokStats(), fetchResidents().catch(() => [] as ResidentListItem[])]);
-    setPuroks(data);
-    setResidents(residentList);
-    setLoading(false);
+    setLoadError(null);
+    try {
+      const [data, residentList] = await Promise.all([fetchPurokStats(), fetchResidents().catch(() => [] as ResidentListItem[])]);
+      setPuroks(data);
+      setResidents(residentList);
+    } catch (err: any) {
+      setLoadError(err?.message || "Unable to load purok data.");
+      setPuroks([]);
+    } finally {
+      setLoading(false);
+    }
   }
 
   const handleSave = async () => {
@@ -107,7 +115,13 @@ export default function PurokPage() {
         </div>
       )}
 
-      {/* Purok Cards Grid */}
+      {loadError && (
+        <div role="alert" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+          {loadError}
+        </div>
+      )}
+
+      {/* Purok Clean Sorted Table View */}
       {loading ? (
         <div className="p-12 text-center text-muted-foreground">Loading purok data...</div>
       ) : puroks.length === 0 ? (
@@ -119,67 +133,84 @@ export default function PurokPage() {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {puroks.map((purok) => (
-            <div key={purok.purok_id} className="border rounded-2xl bg-card p-5 space-y-4 shadow-xs hover:shadow-sm transition-shadow">
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-2 text-primary font-bold">
-                  <div className="p-2 bg-primary/10 rounded-xl">
-                    <MapPin className="h-5 w-5" />
-                  </div>
-                  <h3 className="text-sm font-extrabold">{purok.name}</h3>
-                </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => openEdit(purok)}
-                    aria-label={`Edit ${purok.name}`}
-                    title="Edit"
-                    className="p-2 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
-                  >
-                    <Edit2 className="h-4 w-4" />
-                  </button>
-                  <button
-                    onClick={() => handleDelete(purok)}
-                    aria-label={`Delete ${purok.name}`}
-                    title="Delete"
-                    className="p-2 rounded-lg hover:bg-red-50 text-muted-foreground hover:text-red-600 transition-colors"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <p className="text-xs text-muted-foreground">
-                  President:{" "}
-                  <span className="font-semibold text-foreground">
-                    {purok.leader_name || purok.president_name || "— Unassigned —"}
-                  </span>
-                </p>
-              </div>
-
-              <div className="pt-3 border-t grid grid-cols-2 gap-3">
-                <div className="bg-blue-50 rounded-xl p-3 text-center">
-                  <Home className="h-4 w-4 text-blue-500 mx-auto mb-1" />
-                  <p className="text-lg font-extrabold text-blue-700">{purok.household_count}</p>
-                  <p className="text-[10px] text-blue-600 font-medium">Households</p>
-                </div>
-                <div className="bg-emerald-50 rounded-xl p-3 text-center">
-                  <Users className="h-4 w-4 text-emerald-500 mx-auto mb-1" />
-                  <p className="text-lg font-extrabold text-emerald-700">{purok.resident_count}</p>
-                  <p className="text-[10px] text-emerald-600 font-medium">Residents</p>
-                </div>
-              </div>
-            </div>
-          ))}
+        <div className="overflow-hidden rounded-2xl border bg-card shadow-sm">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b bg-muted/40 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  <th className="px-6 py-3.5">Purok</th>
+                  <th className="px-6 py-3.5">Purok President</th>
+                  <th className="px-6 py-3.5">Households</th>
+                  <th className="px-6 py-3.5">Residents</th>
+                  <th className="px-6 py-3.5 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {[...puroks]
+                  .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+                  .map((purok) => (
+                    <tr key={purok.purok_id} className="transition-colors hover:bg-muted/20">
+                      <td className="px-6 py-4">
+                        <div className="flex items-center gap-2.5 font-bold text-foreground">
+                          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                            <MapPin className="h-4 w-4" />
+                          </span>
+                          {purok.name}
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 text-sm text-foreground">
+                        {purok.leader_name || purok.president_name || (
+                          <span className="text-muted-foreground">— Unassigned —</span>
+                        )}
+                      </td>
+                      <td className="px-6 py-4">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-700">
+                          <Home className="h-3.5 w-3.5" /> {purok.household_count}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4">
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-700">
+                          <Users className="h-3.5 w-3.5" /> {purok.resident_count}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            onClick={() => openEdit(purok)}
+                            aria-label={`Edit ${purok.name}`}
+                            title="Edit"
+                            className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" /> Edit
+                          </button>
+                          <button
+                            onClick={() => handleDelete(purok)}
+                            aria-label={`Delete ${purok.name}`}
+                            title="Delete"
+                            className="rounded-lg p-2 text-muted-foreground hover:bg-red-50 hover:text-red-600 transition-colors"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
       {/* Add/Edit Modal */}
       {isOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="purok-modal-title"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-white rounded-2xl p-6 max-w-sm w-full shadow-2xl space-y-4 border">
-            <h3 className="font-bold text-lg border-b pb-3">
+            <h3 id="purok-modal-title" className="font-bold text-lg border-b pb-3">
               {current.id ? "Edit Purok" : "Add New Purok"}
             </h3>
 

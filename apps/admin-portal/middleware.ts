@@ -20,9 +20,15 @@ export async function middleware(request: NextRequest) {
     for (const [name, value] of refreshedHeaders) redirect.headers.set(name, value);
     return redirect;
   };
+  const { pathname } = request.nextUrl;
+  const isApiRoute = pathname.startsWith("/api/");
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) return new NextResponse("Supabase is not configured.", { status: 503 });
+  if (!url || !anonKey) {
+    return isApiRoute
+      ? NextResponse.json({ error: "Supabase is not configured." }, { status: 503 })
+      : new NextResponse("Supabase is not configured.", { status: 503 });
+  }
 
   const supabase = createServerClient(url, anonKey, {
     cookieOptions: { name: AUTH_COOKIE_NAME },
@@ -134,8 +140,16 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  const { pathname } = request.nextUrl;
   const isPublic = PUBLIC_ROUTES.some((route) => pathname.startsWith(route));
+  if (isApiRoute) {
+    if (user && roleLookupFailed) {
+      return NextResponse.json({ error: "Unable to verify administrator permissions." }, { status: 503 });
+    }
+    if (user && !ADMIN_ROLES.has(userRole ?? "")) {
+      return NextResponse.json({ error: "Administrator access required." }, { status: 403 });
+    }
+    return response;
+  }
   if (user && !isPublic && roleLookupFailed) {
     const redirectUrl = request.nextUrl.clone();
     redirectUrl.pathname = "/login";

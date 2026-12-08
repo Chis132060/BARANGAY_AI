@@ -46,7 +46,7 @@ export default function NotificationsPage(){
  }
  const unread=notices.filter(n=>!n.read_status);
  const visibleNotices=filter==="Unread"?unread:notices;
- return <main className="space-y-4 p-4 pb-24">
+ return <div className="space-y-4 p-4 pb-24">
   <header><Link href="/profile" className="text-blue-600 text-sm">← Profile</Link>
    <div className="flex flex-wrap justify-between items-center gap-3 mt-2">
     <div><h1 className="text-xl font-bold">Notifications</h1><p className="text-sm text-gray-500">{unread.length} unread</p></div>
@@ -81,5 +81,5 @@ export default function NotificationsPage(){
    <div className="flex justify-between items-center"><span className="text-xs text-gray-500">{new Date(n.created_at).toLocaleString()}</span>
    {!n.read_status&&<button type="button" disabled={busy} onClick={()=>void markRead([n.id])} className="min-h-11 px-3 text-sm text-blue-700 font-semibold">Mark read</button>}</div>
   </article>)}
- </main>;
+ </div>;
 }

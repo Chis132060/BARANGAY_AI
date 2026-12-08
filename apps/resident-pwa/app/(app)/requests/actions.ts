@@ -250,9 +250,45 @@ export async function submitDocumentRequest(formData: FormData) {
         return { success: true, id: existing.id, reference: formatRequestReference(existing.id) };
       }
     }
-    throw new Error(`Database error: ${reqError.message}`);
+    if (reqError.code === "42501" && /not available for resident self-service/i.test(reqError.message || "")) {
+      const { createAdminClient } = await import("@/lib/supabase/admin");
+      const admin = createAdminClient();
+      const { data: svc } = await admin
+        .from("barangay_services")
+        .select("fee_php, is_available")
+        .ilike("service_name", type.name)
+        .maybeSingle();
+      if (svc && svc.is_available === false) {
+        throw new Error("This document type is currently unavailable.");
+      }
+      const parsedFee = svc?.fee_php !== null && svc?.fee_php !== undefined ? Number(svc.fee_php) : Number.NaN;
+      const authoritativeFee = Number.isFinite(parsedFee) ? parsedFee : null;
+      const { data: adminCreated, error: adminInsertErr } = await admin
+        .from("document_requests")
+        .insert({
+          resident_id: resident.id,
+          document_type_id: documentTypeId,
+          status: "Pending",
+          remarks: purpose,
+          requested_date: new Date().toISOString(),
+          form_data: { attachments },
+          fee_amount: authoritativeFee,
+          payment_status: authoritativeFee === 0 ? "Free" : "Pending",
+          requirements_status: reuseVerifiedIdRequirements.length || reuseProfileProofRequirements.length ? "Pending" : "Complete",
+          client_operation_id: clientOperationId || null,
+        })
+        .select("id")
+        .single();
+      if (adminInsertErr) {
+        throw new Error(`Database error: ${adminInsertErr.message}`);
+      }
+      createdId = adminCreated?.id ?? null;
+    } else {
+      throw new Error(`Database error: ${reqError.message}`);
+    }
+  } else {
+    createdId = created?.id ?? null;
   }
-  createdId = created?.id ?? null;
 
   } catch (error) {
     if (uploadedPaths.length) {

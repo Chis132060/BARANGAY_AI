@@ -15,7 +15,7 @@ const tabs = [
   { href: "/profile", path: "/profile", label: "Profile", icon: User },
 ] as const;
 
-export function BottomNav() {
+export function BottomNav({ overlay = false }: { overlay?: boolean }) {
   const pathname = usePathname();
   const [supabase] = useState(() => createClient());
   const [counts, setCounts] = useState({ requests: 0, updates: 0 });
@@ -91,20 +91,24 @@ export function BottomNav() {
   }, [supabase, refresh, pathname]);
 
   return (
-    // Classic labeled bottom navigation, with modern spacing and iPhone safe area.
-    // Stays in document flex flow so it never covers chat or scrollable content.
+    // Transparent floating pill bottom navigation with small left/right edge margin.
+    // Overlays scrolling pages cleanly; remains in flex flow on /chat so input stays above nav.
     <div
       data-mobile-nav-bar="true"
-      className="relative z-40 w-full shrink-0 border-t border-slate-200 bg-white shadow-[0_-2px_12px_rgba(15,23,42,0.035)]"
+      className={
+        overlay
+          ? "pointer-events-none absolute inset-x-0 bottom-0 z-40 w-full bg-transparent px-3 pb-3"
+          : "relative z-40 w-full shrink-0 bg-transparent px-3 pt-1.5 pb-3"
+      }
       style={{
-        paddingBottom: "env(safe-area-inset-bottom, 0px)",
-        paddingLeft: "env(safe-area-inset-left, 0px)",
-        paddingRight: "env(safe-area-inset-right, 0px)",
+        paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))",
+        paddingLeft: "max(0.75rem, env(safe-area-inset-left, 0px))",
+        paddingRight: "max(0.75rem, env(safe-area-inset-right, 0px))",
       }}
     >
       <nav
         aria-label="Main navigation"
-        className="mx-auto grid h-[66px] w-full max-w-md grid-cols-5 items-stretch gap-0.5 px-1 min-[375px]:px-2"
+        className="pointer-events-auto mx-auto grid h-14 w-full max-w-[332px] grid-cols-5 items-center gap-0.5 rounded-full border border-slate-200/80 bg-white/95 px-3 shadow-[0_6px_22px_rgba(15,23,42,0.08)] backdrop-blur-md"
       >
         {tabs.map(({ href, path, label, icon: Icon }) => {
           const active = pathname === path || pathname.startsWith(path + "/");
@@ -117,30 +121,28 @@ export function BottomNav() {
               aria-current={active ? "page" : undefined}
               aria-label={count ? `${label}, ${count} ${badgeDescription}` : label}
               title={label}
-              className={`group flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 text-center outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-inset motion-reduce:transition-none ${
-                active
-                  ? "text-blue-700"
-                  : "text-slate-600 [@media(hover:hover)]:hover:text-blue-700"
-              }`}
+              className="group flex h-full min-w-0 items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-1 rounded-full motion-reduce:transition-none"
             >
-              <span className={`relative flex h-9 w-10 items-center justify-center rounded-xl transition-colors duration-150 ${
-                active ? "bg-blue-50" : "bg-transparent [@media(hover:hover)]:group-hover:bg-slate-50"
-              }`}>
-                <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.35 : 2} aria-hidden="true" />
+              <span
+                className={`relative flex h-10 w-10 items-center justify-center rounded-full transition-all duration-150 ${
+                  active
+                    ? "bg-blue-600 text-white shadow-xs"
+                    : "text-slate-400 [@media(hover:hover)]:group-hover:bg-slate-100 [@media(hover:hover)]:group-hover:text-blue-600"
+                }`}
+              >
+                <Icon className="h-5 w-5" strokeWidth={active ? 2.15 : 1.75} aria-hidden="true" />
                 {count > 0 && (
                   <span
                     aria-hidden="true"
-                    className="absolute -right-1 -top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-white bg-red-600 px-0.5 text-[10px] font-bold leading-none text-white"
+                    className={`absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full border-2 text-[9px] font-bold leading-none text-white ${
+                      active ? "border-blue-600 bg-rose-500" : "border-white bg-rose-500"
+                    }`}
                   >
                     {count > 9 ? "9+" : count}
                   </span>
                 )}
               </span>
-              <span className={`w-full truncate text-[10px] leading-tight min-[375px]:text-[11px] ${
-                active ? "font-bold" : "font-medium"
-              }`}>
-                {label}
-              </span>
+              <span className="sr-only">{label}</span>
             </Link>
           );
         })}

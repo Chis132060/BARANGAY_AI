@@ -4,8 +4,10 @@ import { AdminTable } from "@/components/ui/AdminTable";
 import { useState } from "react";
 import { FileText, Printer, CheckCircle, Clock, MapPin, DollarSign, Eye } from "lucide-react";
 import type { DocumentRequestItem } from "../../actions";
+import type { DocumentTemplateSettings } from "@/lib/template-settings-schema";
 import { formatRequestReference } from "@/lib/request-receipt";
 import { fetchVerifiedResidentPhoto } from "@/app/(dashboard)/residents/actions";
+import { useAuth } from "@/components/auth-provider";
 import { CertificateTemplateModal } from "./CertificateTemplateModal";
 
 const STATUS_STYLES: Record<string, string> = {
@@ -20,6 +22,8 @@ const STATUS_STYLES: Record<string, string> = {
 
 interface RequestsTableProps {
   requests: DocumentRequestItem[];
+  searchQuery?: string;
+  initialTemplateSettings?: DocumentTemplateSettings;
   onAction: (
     requestId: string,
     status: string,
@@ -43,9 +47,11 @@ interface RequestsTableProps {
   ) => Promise<boolean>;
 }
 
-export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPayment }: RequestsTableProps) {
+export function RequestsTable({ requests, searchQuery, initialTemplateSettings, onAction, onVerifyPayment, onRecordPayment }: RequestsTableProps) {
+  const { hasPermission } = useAuth();
+  const canEditDocs = hasPermission("documents", "canEdit");
+  const canApproveDocs = hasPermission("documents", "canApprove");
   const [selectedForCert, setSelectedForCert] = useState<DocumentRequestItem | null>(null);
-  const [referenceSearch, setReferenceSearch] = useState("");
   const [registeredIdPreview, setRegisteredIdPreview] = useState<string | null>(null);
   const [registeredIdError, setRegisteredIdError] = useState("");
   const [registeredIdLoading, setRegisteredIdLoading] = useState<string | null>(null);
@@ -61,9 +67,20 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
     } finally { setRegisteredIdLoading(null); }
   }
 
-  const visibleRequests = requests.filter(req => !referenceSearch.trim() ||
-    formatRequestReference(req.id).toLowerCase().includes(referenceSearch.replace(/\s/g, "").toLowerCase()) ||
-    req.id.toLowerCase().includes(referenceSearch.trim().toLowerCase()));
+  const activeSearch = (searchQuery ?? "").trim();
+  const visibleRequests = requests.filter((req) => {
+    if (!activeSearch) return true;
+    const q = activeSearch.toLowerCase();
+    const compact = activeSearch.replace(/\s/g, "").toLowerCase();
+    const residentName = req.resident ? `${req.resident.first_name} ${req.resident.last_name}`.toLowerCase() : "";
+    const docName = (req.document_type?.name || "").toLowerCase();
+    return (
+      formatRequestReference(req.id).toLowerCase().includes(compact) ||
+      req.id.toLowerCase().includes(q) ||
+      residentName.includes(q) ||
+      docName.includes(q)
+    );
+  });
   const [pickupModalReq, setPickupModalReq] = useState<DocumentRequestItem | null>(null);
 
   // Pickup Form State
@@ -106,11 +123,14 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
     void runAdvance(req, status);
   };
 
+  const generateAutoOrRef = (requestId: string) =>
+    `OR-${new Date().getFullYear()}-${requestId.slice(0, 8).toUpperCase()}`;
+
   const openPayment = (req: DocumentRequestItem, then?: "Released" | "Completed") => {
     setPaymentReq(req);
     setPayThen(then ?? null);
     setPayStatus(req.payment_status === "Waived" ? "Waived" : "Paid");
-    setPayReference(req.payment_reference || "");
+    setPayReference(req.payment_reference || generateAutoOrRef(req.id));
     setPayNotes(req.payment_notes || "");
     setPayError("");
     setUnpaidPrompt(null);
@@ -118,9 +138,9 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
 
   const savePayment = async () => {
     if (!paymentReq) return;
-    if (payStatus === "Paid" && !payReference.trim()) { setPayError("Enter the official receipt (OR) number."); return; }
+    const autoRef = payReference.trim() || generateAutoOrRef(paymentReq.id);
     setPaySaving(true); setPayError("");
-    const ok = await onRecordPayment(paymentReq.id, { payment_status: payStatus, reference: payReference, notes: payNotes });
+    const ok = await onRecordPayment(paymentReq.id, { payment_status: payStatus, reference: autoRef, notes: payNotes });
     setPaySaving(false);
     if (!ok) { setPayError("Could not save the payment. See the message at the bottom-right."); return; }
     const target = paymentReq;
@@ -143,12 +163,20 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
 
   const openPickupModal = (req: DocumentRequestItem) => {
     setPickupModalReq(req);
-    const defaultFee = req.fee_amount !== undefined ? req.fee_amount : (req.document_type?.name?.toLowerCase().includes("indigency") ? 0 : 50);
+    const hasStoredFee = typeof req.fee_amount === "number" && Number.isFinite(req.fee_amount) && req.fee_amount >= 0;
+    const defaultFee = hasStoredFee ? (req.fee_amount as number) : (req.document_type?.name?.toLowerCase().includes("indigency") ? 0 : 50);
+    const allowedPayStatuses = ["Unpaid", "Paid", "Waived", "Free"] as const;
+    const initialPayStatus =
+      defaultFee === 0
+        ? "Free"
+        : allowedPayStatuses.includes(req.payment_status as any)
+        ? (req.payment_status as "Unpaid" | "Paid" | "Waived" | "Free")
+        : "Unpaid";
     setPickupFee(defaultFee);
-    setPickupPaymentStatus(defaultFee === 0 ? "Free" : ((req.payment_status as any) || "Unpaid"));
+    setPickupPaymentStatus(initialPayStatus);
     setPickupInstructions(req.pickup_instructions || "Please proceed to Window 2 with 1 Valid ID and exact payment.");
     setPaymentDueDate(req.payment_due_date ? req.payment_due_date.slice(0, 10) : "");
-    setPaymentReference(req.payment_reference || "");
+    setPaymentReference(req.payment_reference || generateAutoOrRef(req.id));
     setPaymentNotes(req.payment_notes || "");
   };
 
@@ -175,12 +203,6 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
 
   return (
     <>
-      <label className="block max-w-lg text-xs font-semibold text-slate-700">
-        Find a document request by reference number
-        <input type="search" value={referenceSearch} onChange={e => setReferenceSearch(e.target.value)}
-          placeholder="TS12-… or request UUID" autoComplete="off"
-          className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-normal outline-none focus:ring-2 focus:ring-blue-400" />
-      </label>
       {registeredIdError && <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-800">{registeredIdError}</p>}
       {registeredIdPreview && <div role="dialog" aria-modal="true" aria-label="Verified resident ID photo" className="fixed inset-0 z-[80] flex flex-col items-center justify-center bg-black/85 p-5">
         <button type="button" onClick={()=>setRegisteredIdPreview(null)} className="mb-4 min-h-11 rounded-xl bg-white px-5 py-2 font-semibold text-slate-900">Close private ID preview</button>
@@ -257,7 +279,7 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
                           }`}>
                             {req.payment_status || (isFree ? "Free" : "Unpaid")}
                           </span>
-                          {!isFree && req.status !== "Rejected" && (
+                          {canApproveDocs && !isFree && req.status !== "Rejected" && (
                             <button
                               type="button"
                               onClick={() => openPayment(req)}
@@ -340,7 +362,8 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
                       </td>
 
                       {/* Actions */}
-                      <td className="px-6 py-4 text-right space-x-1.5 whitespace-nowrap">
+                      <td className="px-4 py-4 text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
                         {/* Generate Filled Out Certificate Button */}
                         <button
                           onClick={() => setSelectedForCert(req)}
@@ -351,7 +374,7 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
                         </button>
 
                         {/* Payment Verification Action */}
-                        {req.payment_status === "Pending" && req.payments && req.payments.find(p => p.status === 'Pending') && (
+                        {canApproveDocs && req.payment_status === "Pending" && req.payments && req.payments.find(p => p.status === 'Pending') && (
                           <div className="flex gap-1">
                             <button
                               onClick={() => {
@@ -376,7 +399,20 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
                         )}
 
                         {/* Status Actions */}
-                        {(req.status === "Pending" || req.status === "Under Review") && (
+                        {req.status === "Pending" && (canEditDocs || canApproveDocs) && (
+                          <button
+                            disabled={busy}
+                            onClick={() => {
+                              setBusyId(req.id);
+                              void onAction(req.id, "Under Review").finally(() => setBusyId(null));
+                            }}
+                            className="px-2.5 py-1.5 text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-all shadow-xs disabled:opacity-50"
+                          >
+                            Under Review
+                          </button>
+                        )}
+
+                        {canApproveDocs && (req.status === "Pending" || req.status === "Under Review") && (
                           <>
                             <button
                               disabled={busy}
@@ -395,7 +431,7 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
                           </>
                         )}
 
-                        {req.status === "Approved" && (
+                        {canApproveDocs && req.status === "Approved" && (
                           <button
                             disabled={busy}
                             onClick={() => openPickupModal(req)}
@@ -405,7 +441,7 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
                           </button>
                         )}
 
-                        {req.status === "Ready for Pickup" && (
+                        {canApproveDocs && req.status === "Ready for Pickup" && (
                           <button
                             disabled={busy}
                             onClick={() => advance(req, "Released")}
@@ -415,7 +451,7 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
                           </button>
                         )}
 
-                        {req.status === "Released" && (
+                        {canApproveDocs && req.status === "Released" && (
                           <button
                             disabled={busy}
                             onClick={() => advance(req, "Completed")}
@@ -424,6 +460,7 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
                             {busy ? "Saving…" : "Complete"}
                           </button>
                         )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -438,6 +475,7 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
       {selectedForCert && (
         <CertificateTemplateModal
           request={selectedForCert}
+          initialTemplateSettings={initialTemplateSettings}
           isOpen={!!selectedForCert}
           onClose={() => setSelectedForCert(null)}
         />
@@ -546,12 +584,15 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
               </div>
               {payStatus === "Paid" && (
                 <div>
-                  <label className="block font-bold text-gray-700 mb-1">Official Receipt (OR) Number *</label>
+                  <label className="flex items-center justify-between font-bold text-gray-700 mb-1">
+                    <span>Official Receipt (OR) Number</span>
+                    <span className="text-[10px] font-medium text-emerald-700">Auto-generated</span>
+                  </label>
                   <input
                     value={payReference}
                     onChange={(e) => setPayReference(e.target.value)}
-                    placeholder="e.g. OR-2026-00123"
-                    className="w-full border rounded-lg px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="Auto-generated if left blank"
+                    className="w-full border rounded-lg px-3 py-2 text-xs font-mono bg-slate-50 outline-none focus:bg-white focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
               )}
@@ -616,8 +657,11 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
                   type="number"
                   min="0"
                   step="5"
-                  value={pickupFee}
-                  onChange={(e) => setPickupFee(Number(e.target.value))}
+                  value={Number.isFinite(pickupFee) ? pickupFee : 0}
+                  onChange={(e) => {
+                    const parsed = Number(e.target.value);
+                    setPickupFee(Number.isFinite(parsed) && parsed >= 0 ? parsed : 0);
+                  }}
                   className="w-full border rounded-lg px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
@@ -652,8 +696,11 @@ export function RequestsTable({ requests, onAction, onVerifyPayment, onRecordPay
                   <input type="date" value={paymentDueDate} onChange={(e) => setPaymentDueDate(e.target.value)} className="w-full border rounded-lg px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
                 <div>
-                  <label className="block font-bold text-gray-700 mb-1">Receipt / Reference No.</label>
-                  <input type="text" value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="OR number or reference" className="w-full border rounded-lg px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-blue-500" />
+                  <label className="flex items-center justify-between font-bold text-gray-700 mb-1">
+                    <span>Receipt / Reference No.</span>
+                    <span className="text-[10px] font-medium text-emerald-700">Auto-generated</span>
+                  </label>
+                  <input type="text" value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="Auto-generated OR/reference" className="w-full border rounded-lg px-3 py-2 text-xs font-mono bg-slate-50 outline-none focus:bg-white focus:ring-2 focus:ring-blue-500" />
                 </div>
               </div>
               <div>

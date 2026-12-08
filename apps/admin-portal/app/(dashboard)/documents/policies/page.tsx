@@ -511,6 +511,7 @@ export default function PoliciesPage() {
     Array<{ title: string; summary: string; source_url: string; status: string }>
   >([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<"registry" | "references">("registry");
   const [search, setSearch] = useState("");
   const [catFilter, setCatFilter] = useState<"All" | PolicyCategory>("All");
   const [statusFilter, setStatusFilter] = useState<"All" | PolicyStatus>("All");
@@ -634,18 +635,18 @@ export default function PoliciesPage() {
   return (
     <div className="space-y-6">
 
-      {/* Page Header */}
-      <div className="flex items-start justify-between border-b pb-5">
-        <div>
+      {/* Clean Page Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
+        <div className="max-w-2xl">
           <div className="flex items-center gap-2 mb-1">
             <ShieldCheck className="h-5 w-5 text-primary" />
             <h1 className="text-3xl font-bold tracking-tight">Barangay Policies</h1>
           </div>
           <p className="text-sm text-muted-foreground">
-            Import PDF/Word policies as Draft for verification. Only source-verified Active records scoped to Tandang Sora (Poblacion), Butuan City, or citywide Butuan are available to Ate Sora with explicit citations.
+            Manage draft and active barangay policies. Only verified Active records scoped to Barangay Tandang Sora (Poblacion) or citywide Butuan appear in Ate Sora.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input ref={quickImportRef} type="file" accept=".pdf,.docx" className="hidden" onChange={e => handleQuickImport(e.target.files)} />
           <button
             onClick={() => quickImportRef.current?.click()}
@@ -657,181 +658,208 @@ export default function PoliciesPage() {
           </button>
           <button
             onClick={() => { setAddData(null); setAddOpen(true); }}
-            className="flex items-center gap-2 bg-primary text-primary-foreground font-semibold px-4 py-2.5 rounded-xl text-sm shadow-md shadow-primary/25 hover:bg-primary/90 transition-all"
+            className="flex items-center gap-2 bg-primary text-primary-foreground font-semibold px-4 py-2.5 rounded-xl text-sm shadow-sm hover:bg-primary/90 transition-all"
           >
             <Plus className="h-4 w-4" /> Add Policy
           </button>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <a href="/api/documents/sora-sources/pdf?kind=catalog" target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 text-sm font-semibold text-blue-800">
-          <FileText className="h-4 w-4" /> View published reference PDF
-        </a>
-        <a href="/api/documents/sora-sources/pdf?kind=catalog&amp;download=1"
-          className="inline-flex min-h-10 items-center gap-2 rounded-xl border px-3 text-sm font-semibold">
-          Download reference PDF
-        </a>
-        <span className="text-xs text-muted-foreground">
-          Generated from reviewed published records; not an original signed ordinance.
-        </span>
-      </div>
       {loadError && <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-medium text-amber-800">Policy database is unavailable: {loadError}</div>}
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-4 gap-4">
-        {[
-          { label: "Total Policies", value: stats.total,  Icon: BookOpen,      color: "text-blue-600",    bg: "bg-blue-50"   },
-          { label: "Active",         value: stats.active, Icon: CheckCircle2,  color: "text-emerald-600", bg: "bg-emerald-50"},
-          { label: "Draft",          value: stats.draft,  Icon: Clock,         color: "text-slate-500",   bg: "bg-slate-100" },
-          { label: "Under Review",   value: stats.review, Icon: AlertTriangle, color: "text-amber-600",   bg: "bg-amber-50"  },
-        ].map(({ label, value, Icon, color, bg }) => (
-          <div key={label} className="border rounded-xl p-4 bg-card shadow-sm flex items-center gap-4">
-            <div className={`h-10 w-10 rounded-xl ${bg} flex items-center justify-center`}>
-              <Icon className={`h-5 w-5 ${color}`} />
-            </div>
-            <div>
-              <p className="text-2xl font-bold">{value}</p>
-              <p className="text-xs text-muted-foreground">{label}</p>
-            </div>
+      {/* Clean 2-Tab Navigation + Reference PDF Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-2xl bg-muted/60 p-1">
+          <button
+            type="button"
+            onClick={() => setActiveSection("registry")}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
+              activeSection === "registry"
+                ? "bg-white text-blue-700 shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            Policy Registry ({stats.total})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveSection("references")}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
+              activeSection === "references"
+                ? "bg-white text-blue-700 shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            Butuan City References ({verifiedCitySources.length})
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="hidden md:inline-flex items-center gap-2 rounded-xl bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
+            <span className="font-semibold text-emerald-700">{stats.active} Active</span>
+            <span>·</span>
+            <span className="font-semibold text-amber-700">{stats.review} Under Review</span>
+            <span>·</span>
+            <span>{stats.draft} Draft</span>
+          </span>
+          <a
+            href="/api/documents/sora-sources/pdf?kind=catalog"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Generated from reviewed published records; not an original signed ordinance."
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+          >
+            <FileText className="h-3.5 w-3.5" /> View published reference PDF
+          </a>
+          <a
+            href="/api/documents/sora-sources/pdf?kind=catalog&download=1"
+            className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border bg-background px-3 text-xs font-semibold hover:bg-accent"
+          >
+            Download reference PDF
+          </a>
+        </div>
+      </div>
+
+      {activeSection === "references" ? (
+        <section className="rounded-2xl border border-blue-200 bg-blue-50/50 p-5 space-y-4">
+          <div>
+            <h2 className="font-bold text-base text-blue-950">
+              Verified Butuan City Ordinance References ({verifiedCitySources.length})
+            </h2>
+            <p className="text-xs leading-relaxed text-blue-900 mt-1">
+              Official citywide ordinances from Butuan City applicable across barangays. Items marked Under Review still require the signed PDF before becoming Active. Generated reference PDFs are summaries, not original signed ordinances.
+            </p>
           </div>
-        ))}
-      </div>
-
-      {/* Distinct from the signed, Active ordinance registry. These are
-          verified citywide reference summaries from the published DB. */}
-      <section className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 space-y-3">
-        <div>
-          <h2 className="font-bold text-base text-blue-950">
-            Verified Butuan City Ordinance References ({verifiedCitySources.length})
-          </h2>
-          <p className="text-xs leading-relaxed text-blue-900 mt-1">
-            These official citywide ordinances may apply in Barangay Tandang Sora.
-            Their verified source links and summaries are already searchable by Ate Sora.
-            Items marked Under Review in the policy registry still require the
-            original signed PDF and an authorized review before becoming Active.
-            They are NOT ordinances issued by Barangay Tandang Sora.
-          </p>
-        </div>
-        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-          {verifiedCitySources.map(item => (
-            <div key={item.title} className="rounded-xl border border-blue-100 bg-white p-3">
-              <p className="text-sm font-semibold text-slate-900">{item.title}</p>
-              <p className="mt-1 line-clamp-3 text-xs text-slate-600">{item.summary}</p>
-              <a href={item.source_url} target="_blank" rel="noopener noreferrer"
-                className="mt-2 inline-flex min-h-9 items-center text-xs font-semibold text-blue-700 underline">
-                Open government source
-              </a>
-            </div>
-          ))}
-        </div>
-        {!verifiedCitySources.length && <p className="text-sm text-blue-800">
-          No published citywide reference records available. Check Ate Sora Sources or refresh after source review.
-        </p>}
-      </section>
-
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2 border rounded-xl px-3 py-2 bg-background w-72 focus-within:ring-2 focus-within:ring-primary/30 transition-all">
-          <Search className="h-4 w-4 text-muted-foreground shrink-0" />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search policies..." className="flex-1 text-sm bg-transparent outline-none placeholder:text-muted-foreground" />
-          {search && <button onClick={() => setSearch("")} className="text-muted-foreground hover:text-foreground"><X className="h-3.5 w-3.5" /></button>}
-        </div>
-        <div className="relative">
-          <select value={catFilter} onChange={e => setCatFilter(e.target.value as any)} className="appearance-none border rounded-xl px-3 py-2 text-sm bg-background pr-8 focus:outline-none focus:ring-2 focus:ring-primary/30 cursor-pointer">
-            <option value="All">All Categories</option>
-            {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
-        </div>
-        <div className="relative">
-          <select value={statusFilter} onChange={e => setStatusFilter(e.target.value as any)} className="appearance-none border rounded-xl px-3 py-2 text-sm bg-background pr-8 focus:outline-none focus:ring-2 focus:ring-primary/30 cursor-pointer">
-            <option value="All">All Statuses</option>
-            {(["Active","Draft","Under Review","Repealed"] as PolicyStatus[]).map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-          <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
-        </div>
-        <span className="ml-auto text-xs text-muted-foreground">
-          Showing <span className="font-bold text-foreground">{filtered.length}</span> of {policies.length} policies
-        </span>
-      </div>
-
-      {/* Table */}
-      <div className="border rounded-2xl bg-card shadow-sm overflow-hidden">
-        {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-muted-foreground gap-3">
-            <BookOpen className="h-10 w-10 opacity-30" />
-            <p className="text-sm font-medium">No policies found.</p>
-            <p className="text-xs">Try adjusting your search or filters.</p>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {verifiedCitySources.map(item => (
+              <div key={item.title} className="flex flex-col justify-between rounded-xl border border-blue-100 bg-white p-4 shadow-2xs">
+                <div>
+                  <p className="text-sm font-bold text-slate-900">{item.title}</p>
+                  <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-slate-600">{item.summary}</p>
+                </div>
+                <a
+                  href={item.source_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
+                >
+                  Open government source
+                </a>
+              </div>
+            ))}
           </div>
-        ) : (
-          <AdminTable className="w-full text-sm text-left">
-            <thead className="bg-muted/50 border-b text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
-              <tr>
-                <th className="px-5 py-3">Policy No.</th>
-                <th className="px-5 py-3">Title</th>
-                <th className="px-5 py-3">Category</th>
-                <th className="px-5 py-3">Status</th>
-                <th className="px-5 py-3">Enacted By</th>
-                <th className="px-5 py-3">Effective Date</th>
-                <th className="px-5 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {filtered.map(policy => (
-                <tr key={policy.id} className="hover:bg-muted/30 transition-colors group">
-                  <td className="px-5 py-4">
-                    <span className="font-mono text-xs font-bold text-primary">{policy.policy_number || "—"}</span>
-                    {policy.source_file && (
-                      <span className="block text-[9px] text-muted-foreground mt-0.5 flex items-center gap-0.5">
-                        <FileText className="h-2.5 w-2.5" /> imported
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-5 py-4 max-w-xs">
-                    <p className="font-semibold text-sm leading-snug line-clamp-2">{policy.title}</p>
-                    <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">{policy.description}</p>
-                    {policy.jurisdiction_scope === "butuan_city" && (
-                      <p className="mt-1 text-[11px] text-blue-800">
-                        Butuan Citywide
-                        {policy.status === "Under Review" ? " · signed original still required" : ""}
-                      </p>
-                    )}
-                    {policy.source_reference && (() => {
-                      try {
-                        const url = new URL(policy.source_reference);
-                        if (url.protocol !== "https:" || !/(?:^|\.)gov\.ph$/i.test(url.hostname)) return null;
-                        return <a href={url.toString()} target="_blank" rel="noopener noreferrer"
-                          className="mt-1 inline-block text-xs font-medium text-blue-700 underline">
-                          Official source
-                        </a>;
-                      } catch { return null; }
-                    })()}
-                  </td>
-                  <td className="px-5 py-4"><CategoryBadge category={policy.category} /></td>
-                  <td className="px-5 py-4"><StatusBadge status={policy.status} /></td>
-                  <td className="px-5 py-4 text-sm text-muted-foreground">{policy.enacted_by || "—"}</td>
-                  <td className="px-5 py-4">
-                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <CalendarDays className="h-3.5 w-3.5" />
-                      {policy.effective_date ? new Date(policy.effective_date).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" }) : "—"}
-                    </div>
-                  </td>
-                  <td className="px-5 py-4">
-                    <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button onClick={() => setViewPolicy(policy)} title="View" className="h-8 w-8 rounded-lg hover:bg-blue-50 hover:text-blue-600 flex items-center justify-center text-muted-foreground transition-colors"><Eye className="h-3.5 w-3.5" /></button>
-                      <button onClick={() => setEditPolicy(policy)} title="Edit" className="h-8 w-8 rounded-lg hover:bg-amber-50 hover:text-amber-600 flex items-center justify-center text-muted-foreground transition-colors"><Pencil className="h-3.5 w-3.5" /></button>
-                      <button onClick={() => setDeleteTarget(policy.id)} title="Delete" className="h-8 w-8 rounded-lg hover:bg-red-50 hover:text-red-600 flex items-center justify-center text-muted-foreground transition-colors"><Trash2 className="h-3.5 w-3.5" /></button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </AdminTable>
-        )}
-      </div>
+          {!verifiedCitySources.length && (
+            <p className="text-sm text-blue-800">
+              No published citywide reference records available. Check Ate Sora Sources or refresh after source review.
+            </p>
+          )}
+        </section>
+      ) : (
+        <>
+          {/* Single-Row Filters */}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 border rounded-xl px-3 py-2 bg-card flex-1 min-w-[220px] max-w-sm focus-within:ring-2 focus-within:ring-blue-100 transition-all">
+              <Search className="h-4 w-4 text-muted-foreground shrink-0" />
+              <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search policy title, number, or issuer..." className="flex-1 text-sm bg-transparent outline-none placeholder:text-muted-foreground" />
+              {search && <button onClick={() => setSearch("")} className="text-muted-foreground hover:text-foreground"><X className="h-3.5 w-3.5" /></button>}
+            </div>
+            <div className="relative">
+              <select value={catFilter} onChange={e => setCatFilter(e.target.value as any)} className="appearance-none border rounded-xl px-3.5 py-2 text-sm bg-card pr-8 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer">
+                <option value="All">All Categories</option>
+                {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
+            </div>
+            <div className="relative">
+              <select value={statusFilter} onChange={e => setStatusFilter(e.target.value as any)} className="appearance-none border rounded-xl px-3.5 py-2 text-sm bg-card pr-8 focus:outline-none focus:ring-2 focus:ring-blue-100 cursor-pointer">
+                <option value="All">All Statuses</option>
+                {(["Active","Draft","Under Review","Repealed"] as PolicyStatus[]).map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
+            </div>
+            <span className="ml-auto text-xs text-muted-foreground">
+              Showing <span className="font-bold text-foreground">{filtered.length}</span> of {policies.length} policies
+            </span>
+          </div>
+
+          {/* Table */}
+          <div className="border rounded-2xl bg-card shadow-sm overflow-hidden">
+            {filtered.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-16 text-muted-foreground gap-3">
+                <BookOpen className="h-10 w-10 opacity-30" />
+                <p className="text-sm font-medium">No policies found.</p>
+                <p className="text-xs">Try adjusting your search or filters.</p>
+              </div>
+            ) : (
+              <AdminTable className="w-full text-sm text-left">
+                <thead className="bg-muted/50 border-b text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                  <tr>
+                    <th className="px-5 py-3">Policy No.</th>
+                    <th className="px-5 py-3">Title</th>
+                    <th className="px-5 py-3">Category</th>
+                    <th className="px-5 py-3">Status</th>
+                    <th className="px-5 py-3">Enacted By</th>
+                    <th className="px-5 py-3">Effective Date</th>
+                    <th className="px-5 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {filtered.map(policy => (
+                    <tr key={policy.id} className="hover:bg-muted/30 transition-colors">
+                      <td className="px-5 py-4">
+                        <span className="font-mono text-xs font-bold text-primary">{policy.policy_number || "—"}</span>
+                        {policy.source_file && (
+                          <span className="block text-[9px] text-muted-foreground mt-0.5 flex items-center gap-0.5">
+                            <FileText className="h-2.5 w-2.5" /> imported
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-5 py-4 max-w-xs">
+                        <p className="font-semibold text-sm leading-snug line-clamp-2">{policy.title}</p>
+                        <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">{policy.description}</p>
+                        {policy.jurisdiction_scope === "butuan_city" && (
+                          <p className="mt-1 text-[11px] text-blue-800">
+                            Butuan Citywide
+                            {policy.status === "Under Review" ? " · signed original still required" : ""}
+                          </p>
+                        )}
+                        {policy.source_reference && (() => {
+                          try {
+                            const url = new URL(policy.source_reference);
+                            if (url.protocol !== "https:" || !/(?:^|\.)gov\.ph$/i.test(url.hostname)) return null;
+                            return <a href={url.toString()} target="_blank" rel="noopener noreferrer"
+                              className="mt-1 inline-block text-xs font-medium text-blue-700 underline">
+                              Official source
+                            </a>;
+                          } catch { return null; }
+                        })()}
+                      </td>
+                      <td className="px-5 py-4"><CategoryBadge category={policy.category} /></td>
+                      <td className="px-5 py-4"><StatusBadge status={policy.status} /></td>
+                      <td className="px-5 py-4 text-sm text-muted-foreground">{policy.enacted_by || "—"}</td>
+                      <td className="px-5 py-4">
+                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <CalendarDays className="h-3.5 w-3.5" />
+                          {policy.effective_date ? new Date(policy.effective_date).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" }) : "—"}
+                        </div>
+                      </td>
+                      <td className="px-5 py-4">
+                        <div className="flex items-center justify-end gap-1">
+                          <button onClick={() => setViewPolicy(policy)} title="View" aria-label={`View ${policy.title}`} className="h-8 w-8 rounded-lg hover:bg-blue-50 hover:text-blue-600 flex items-center justify-center text-muted-foreground transition-colors"><Eye className="h-3.5 w-3.5" /></button>
+                          <button onClick={() => setEditPolicy(policy)} title="Edit" aria-label={`Edit ${policy.title}`} className="h-8 w-8 rounded-lg hover:bg-amber-50 hover:text-amber-600 flex items-center justify-center text-muted-foreground transition-colors"><Pencil className="h-3.5 w-3.5" /></button>
+                          <button onClick={() => setDeleteTarget(policy.id)} title="Delete" aria-label={`Delete ${policy.title}`} className="h-8 w-8 rounded-lg hover:bg-red-50 hover:text-red-600 flex items-center justify-center text-muted-foreground transition-colors"><Trash2 className="h-3.5 w-3.5" /></button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </AdminTable>
+            )}
+          </div>
+        </>
+      )}
 
       {/* Modals */}
       {viewPolicy && <ViewPolicyModal policy={viewPolicy} onClose={() => setViewPolicy(null)} />}

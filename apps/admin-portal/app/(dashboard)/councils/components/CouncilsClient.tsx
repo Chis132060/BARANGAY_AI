@@ -274,38 +274,64 @@ export function CouncilsClient({ initialCouncils, loadError, permissions }: {
       </div>}
 
       {!loadMessage && <>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {[
-            { label: "Registered bodies", value: councils.length },
-            { label: "Verified active councils", value: councils.filter(c => c.status === "Active").length },
-            { label: "Pending review", value: councils.filter(c => c.status === "Draft").length },
-          ].map(item => <div key={item.label} className="rounded-2xl border bg-white p-4">
-            <p className="text-sm text-slate-600">{item.label}</p>
-            <p className="mt-1 text-2xl font-bold text-slate-900">{item.value}</p>
-          </div>)}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <input type="search" aria-label="Search councils and committees" value={search} onChange={event => setSearch(event.target.value)}
+              placeholder="Search council name, kind, or code..."
+              className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm outline-none focus:ring-2 focus:ring-blue-400" />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-semibold text-slate-800">{councils.length} Registered</span>
+            <span className="rounded-lg bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700">{councils.filter(c => c.status === "Active").length} Active</span>
+            <span className="rounded-lg bg-amber-50 px-2.5 py-1 font-semibold text-amber-800">{councils.filter(c => c.status === "Draft").length} Pending</span>
+          </div>
         </div>
-        <label className="block max-w-md text-sm font-semibold text-slate-800">
-          Search councils and committees
-          <input type="search" value={search} onChange={event => setSearch(event.target.value)}
-            placeholder="Search council name or code"
-            className="mt-2 h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-blue-400" />
-        </label>
-        {matches.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {matches.map(council => <button key={council.id} type="button" onClick={() => selectCouncil(council)}
-            className="rounded-2xl border bg-white p-5 text-left shadow-sm hover:border-blue-300 hover:shadow-md">
-            <RecordIllustration kind="council" name={council.name} className="mb-3 h-28 w-full" />
-            <div className="flex items-start justify-between gap-3">
-              <Landmark className="h-5 w-5 text-blue-700" />
-              <StatusLabel status={council.status} />
-            </div>
-            <h2 className="mt-4 text-base font-bold text-slate-900">{council.name}</h2>
-            <p className="mt-1 text-xs text-slate-600">{council.kind}{council.code ? " · " + council.code : ""}</p>
-            <p className="mt-2 line-clamp-2 text-sm text-slate-600">{council.mandate || "Mandate not supplied."}</p>
-            <div className="mt-4 flex gap-4 text-xs text-slate-600">
-              <span>{council.member_count ?? 0} roster entries</span>
-              <span>{council.program_count ?? 0} linked programs</span>
-            </div>
-          </button>)}
+
+        {matches.length ? <div className="overflow-hidden rounded-2xl border bg-white shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b bg-slate-50 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-5 py-3.5">Council / Committee</th>
+                  <th className="px-5 py-3.5">Type &amp; Code</th>
+                  <th className="px-5 py-3.5">Roster</th>
+                  <th className="px-5 py-3.5">Linked Programs</th>
+                  <th className="px-5 py-3.5">Status</th>
+                  <th className="px-5 py-3.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {matches.map(council => (
+                  <tr key={council.id} onClick={() => selectCouncil(council)} className="cursor-pointer transition-colors hover:bg-slate-50">
+                    <td className="px-5 py-3.5">
+                      <div className="flex items-center gap-3">
+                        <div className="h-10 w-12 shrink-0 overflow-hidden rounded-lg border bg-slate-50">
+                          <RecordIllustration kind="council" name={council.name} className="h-full w-full" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="font-bold text-slate-900">{council.name}</p>
+                          <p className="text-xs text-slate-600 line-clamp-1">{council.mandate || "Mandate not supplied."}</p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-5 py-3.5 text-xs text-slate-600">
+                      <span className="font-semibold text-slate-800">{council.kind}</span>
+                      {council.code ? <span className="block font-mono text-[11px]">{council.code}</span> : null}
+                    </td>
+                    <td className="px-5 py-3.5 text-xs font-semibold text-slate-700">{council.member_count ?? 0} officers</td>
+                    <td className="px-5 py-3.5 text-xs text-slate-600">{council.program_count ?? 0} linked</td>
+                    <td className="px-5 py-3.5"><StatusLabel status={council.status} /></td>
+                    <td className="px-5 py-3.5 text-right">
+                      <button type="button" onClick={(e) => { e.stopPropagation(); selectCouncil(council); }}
+                        className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100">
+                        Manage Roster
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div> : <div className="rounded-2xl border border-dashed bg-white p-7">
           <p className="font-semibold text-slate-900">{search ? "No matching bodies." : "No verified council records entered yet."}</p>
           <p className="mt-2 text-sm text-slate-600">
@@ -313,7 +339,7 @@ export function CouncilsClient({ initialCouncils, loadError, permissions }: {
             Staff should verify a local ordinance, resolution or authority reference before activation.
           </p>
         </div>}
-        
+
       </>}
 
       {creating && <div role="dialog" aria-modal="true" aria-labelledby="create-council-title"

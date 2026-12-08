@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { Bell, Search, LogOut, Command, ChevronDown } from "lucide-react";
+import { Bell, Search, LogOut, Command, ChevronDown, Menu } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../auth-provider";
@@ -182,12 +182,21 @@ export function Header() {
   }
 
   return (
-    <header className="h-16 shrink-0 bg-card/80 backdrop-blur-md sticky top-0 z-30 px-6 flex items-center justify-between transition-all">
-      {/* Quick Search Bar */}
-      <form
-        onSubmit={handleQuickSearch}
-        className="flex items-center gap-2.5 text-muted-foreground border rounded-xl px-3.5 py-2 bg-muted/40 hover:bg-muted/60 focus-within:ring-2 focus-within:ring-primary/20 focus-within:bg-background focus-within:border-primary transition-all w-72 md:w-96"
-      >
+    <header className="h-16 shrink-0 bg-card/80 backdrop-blur-md sticky top-0 z-30 px-3 sm:px-6 flex items-center justify-between gap-2 transition-all">
+      <div className="flex items-center gap-2 min-w-0 flex-1">
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new Event("admin:toggle-sidebar"))}
+          aria-label="Open navigation menu"
+          className="md:hidden p-2 rounded-lg border bg-background text-foreground hover:bg-accent shrink-0"
+        >
+          <Menu className="h-4 w-4" />
+        </button>
+        {/* Quick Search Bar */}
+        <form
+          onSubmit={handleQuickSearch}
+          className="flex items-center gap-2.5 text-muted-foreground border rounded-xl px-3 py-2 bg-muted/40 hover:bg-muted/60 focus-within:ring-2 focus-within:ring-primary/20 focus-within:bg-background focus-within:border-primary transition-all min-w-0 flex-1 max-w-xs md:flex-none md:w-96 md:max-w-none"
+        >
         <Search className="h-4 w-4 text-muted-foreground shrink-0" />
         <input
           ref={quickSearchRef}
@@ -197,10 +206,11 @@ export function Header() {
           placeholder="Search residents, requests, permits..."
           className="bg-transparent text-xs font-medium outline-none w-full placeholder:text-muted-foreground/70"
         />
-        <kbd className="hidden sm:inline-flex items-center gap-0.5 rounded border bg-background px-1.5 py-0.5 text-[10px] font-mono font-medium text-muted-foreground shadow-2xs">
-          <Command className="h-3 w-3" />K
-        </kbd>
-      </form>
+          <kbd className="hidden sm:inline-flex items-center gap-0.5 rounded border bg-background px-1.5 py-0.5 text-[10px] font-mono font-medium text-muted-foreground shadow-2xs">
+            <Command className="h-3 w-3" />K
+          </kbd>
+        </form>
+      </div>
 
       {/* Right Action Icons */}
       <div className="flex items-center gap-3">
