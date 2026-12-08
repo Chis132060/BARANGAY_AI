@@ -261,7 +261,10 @@ export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
                         <div className="h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center text-primary font-bold text-xs">
-                          {user.name.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase()}
+                          {user.avatar_url ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={user.avatar_url} alt="" referrerPolicy="no-referrer" className="h-9 w-9 rounded-full object-cover" onError={() => setUsers((prev) => prev.map((u) => u.id === user.id ? { ...u, avatar_url: null } : u))} />
+                          ) : (user.name.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase())}
                         </div>
                         <div>
                           <p className="font-semibold text-foreground">{user.name}</p>
