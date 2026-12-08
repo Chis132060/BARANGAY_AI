@@ -4,7 +4,7 @@ const withPWA = require("@ducanh2912/next-pwa").default({
   // SW is disabled in dev to avoid stale caching during development.
   // For local Web Push testing, temporarily set this to false and run `npm run build && npm start`.
   disable: process.env.NODE_ENV === "development",
-  register: true,
+  register: false,
   // Reconnect must not reload the document and discard selected files/drafts.
   reloadOnOnline: false,
   skipWaiting: true,
