@@ -104,37 +104,49 @@ tool_registry.register(
 
 def fetch_barangay_services(service_name: str = None) -> dict:
     """
-    Fetches available Barangay services (clearances, certificates, etc.)
-    including requirements, fees, and processing time from the authoritative
-    `barangay_services` production table.
+    Fetches all available Barangay services from `document_types` enriched with
+    fee and processing time from `barangay_services`.
     """
     from services.supabase_service import get_supabase_client
     import logging
     logger = logging.getLogger(__name__)
     try:
         supabase = get_supabase_client()
-        catalog = supabase.table("document_types").select("name, description, requirements")
+        catalog = supabase.table("document_types").select("name, description, requirements").order("name")
         if service_name:
             catalog = catalog.ilike("name", f"%{service_name}%")
         catalog_res = catalog.execute()
-        data = [
-            {
-                "service_name": row.get("name"),
+
+        legacy_query = supabase.table("barangay_services").select(
+            "service_name, description, requirements, processing_days, fee_php, is_available"
+        )
+        legacy_res = legacy_query.execute()
+        meta_by_name = {
+            (r.get("service_name") or "").strip().lower(): r
+            for r in (legacy_res.data or [])
+        }
+
+        data = []
+        for row in (catalog_res.data or []):
+            name = (row.get("name") or "").strip()
+            meta = meta_by_name.get(name.lower(), {})
+            if meta and meta.get("is_available") is False:
+                continue
+            data.append({
+                "service_name": name,
                 "description": row.get("description"),
                 "requirements": row.get("requirements"),
-                "processing_days": None,
-                "fee_php": None,
-            }
-            for row in (catalog_res.data or [])
-        ]
+                "processing_days": meta.get("processing_days"),
+                "fee_php": meta.get("fee_php"),
+            })
+
         if not data:
-            legacy = supabase.table("barangay_services").select(
-                "service_name, description, requirements, processing_days, fee_php"
-            ).eq("is_available", True)
-            if service_name:
-                legacy = legacy.ilike("service_name", f"%{service_name}%")
-            legacy_res = legacy.execute()
-            data = legacy_res.data or []
+            data = [
+                r for r in (legacy_res.data or [])
+                if r.get("is_available") is not False and (
+                    not service_name or service_name.lower() in (r.get("service_name") or "").lower()
+                )
+            ]
         return {"status": "success", "data": data}
     except Exception as e:
         logger.error(f"Failed to fetch services: {e}")

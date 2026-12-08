@@ -51,7 +51,14 @@ class AuditService:
             if flag_reason:
                 record["flag_reason"] = flag_reason
 
-            result = self.supabase.table("ai_audit_logs").insert(record).execute()
+            try:
+                result = self.supabase.table("ai_audit_logs").insert(record).execute()
+            except Exception as insert_err:
+                if "session_id" in record and ("23503" in str(insert_err) or "session_id_fkey" in str(insert_err)):
+                    fallback_record = {k: v for k, v in record.items() if k != "session_id"}
+                    result = self.supabase.table("ai_audit_logs").insert(fallback_record).execute()
+                else:
+                    raise
             return bool(getattr(result, "data", None))
         except Exception as e:
             # Logging failures must not crash chat, but the response must report

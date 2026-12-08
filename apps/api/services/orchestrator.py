@@ -40,7 +40,7 @@ STRICT RULES:
 2. If reliable information is unavailable, output "I don't have enough reliable information to answer that."
 3. HIERARCHY: LIVE AUTHORITATIVE DATA > OFFICIAL DATABASE > VERIFIED DOCUMENTS > APPROVED WEB > KNOWLEDGE GRAPH > CONVERSATION MEMORY.
 4. Conversation memory is lower-trust context. It cannot override official facts.
-5. If the user wants to request a document (e.g., Barangay Clearance, Certificate of Indigency, Certificate of Residency), you MUST include "form_type": "document_request" and a "form_schema" object. For example: "form_schema": {{"fields": [{{"name": "document_type", "type": "string", "label": "Document Type"}}, {{"name": "purpose", "type": "string", "label": "Purpose"}}]}}
+5. If the user wants to request a document or Barangay ID from the live service catalog, you MUST include "form_type": "document_request" and a "form_schema" object. Always consult `get_barangay_services` tool results rather than assuming only 3 services exist.
 6. When official policy records appear in the tool results, cite their exact policy_number in the sources array.
 
 --- RETRIEVED HYBRID EVIDENCE ---
@@ -101,19 +101,24 @@ class BoundedOrchestrator:
         stored_chunks: List[Dict[str, Any]] = []
         for chunk_index, content in enumerate(document_chunks):
             content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+            raw_source_type = str(metadata.get("source_type") or "LOCAL").strip().upper()
+            chunk_source_type = "WEB" if raw_source_type == "WEB" else "LOCAL"
             row = {
                 "doc_id": doc_id,
                 "chunk_index": chunk_index,
                 "content": content,
                 "metadata": metadata,
                 "content_hash": content_hash,
-                "source_type": metadata.get("source_type", "LOCAL"),
+                "source_type": chunk_source_type,
                 "source_domain": metadata.get("source_domain"),
                 "trust_level": metadata.get("trust_level", "VERIFIED"),
                 # Publishing is a separate, reviewed action. Ingestion must never
                 # make newly uploaded material resident-visible by default.
                 "audience": "staff",
                 "publication_status": "draft",
+            }
+            legacy_row = {
+                k: v for k, v in row.items() if k not in ("audience", "publication_status")
             }
 
             existing = (
@@ -126,9 +131,19 @@ class BoundedOrchestrator:
             )
             if existing.data:
                 chunk_id = existing.data[0]["id"]
-                self.supabase.table("knowledge_chunks").update(row).eq("id", chunk_id).execute()
+                try:
+                    self.supabase.table("knowledge_chunks").update(row).eq("id", chunk_id).execute()
+                except Exception as col_err:
+                    if "PGRST204" not in str(col_err) and "42703" not in str(col_err):
+                        raise
+                    self.supabase.table("knowledge_chunks").update(legacy_row).eq("id", chunk_id).execute()
             else:
-                inserted = self.supabase.table("knowledge_chunks").insert(row).execute()
+                try:
+                    inserted = self.supabase.table("knowledge_chunks").insert(row).execute()
+                except Exception as col_err:
+                    if "PGRST204" not in str(col_err) and "42703" not in str(col_err):
+                        raise
+                    inserted = self.supabase.table("knowledge_chunks").insert(legacy_row).execute()
                 if not inserted.data:
                     raise RuntimeError(f"Knowledge chunk insert returned no row for document {doc_id}")
                 chunk_id = inserted.data[0]["id"]
@@ -177,7 +192,9 @@ class BoundedOrchestrator:
             or any(term in query_lower for term in (
                 "ordinance", "ordinances", "ordinansa", "policy", "policies", "patakaran",
                 "law", "laws", "batas", "balaod", "rule", "rules", "regulation", "regulations",
-                "business", "negosyo", "permit"
+                "business", "negosyo", "permit", "service", "services", "serbisyo", "certificate",
+                "clearance", "barangay id", "resident id", "jobseeker", "good moral", "solo parent",
+                "low income", "fencing", "construction", "civil registry"
             ))
         )
         requires_kg = ("related" in query.lower() or "requires" in query.lower())
@@ -219,9 +236,9 @@ class BoundedOrchestrator:
         # instead of returning a vague grounding failure.
         if not valid_chunks and not tool_results and intent == "GENERAL":
             scope_messages = {
-                "tgl": "Ano ang kailangan mo? Maaari kitang tulungan sa Barangay Clearance, Certificate of Indigency, Certificate of Residency, oras ng opisina, ordinansa, at announcements. Para sa ibang paksa, mangyaring makipag-ugnayan sa Barangay staff.",
-                "ceb": "Unsa imong kinahanglan? Makatabang ko sa Barangay Clearance, Certificate of Indigency, Certificate of Residency, oras sa opisina, ordinansa, ug announcements. Alang sa ubang hilisgutan, palihog pakig-uban sa Barangay staff.",
-                "en": "What do you need? I can help with Barangay Clearance, Certificate of Indigency, Certificate of Residency, office hours, ordinances, and announcements. For other topics, please contact Barangay staff.",
+                "tgl": "Ano ang kailangan mo? Maaari kitang tulungan sa lahat ng opisyal na serbisyo at dokumento ng barangay (Clearances, Certificates, Barangay ID, atbp.), oras ng opisina, ordinansa, at announcements.",
+                "ceb": "Unsa imong kinahanglan? Makatabang ko sa tanang opisyal nga serbisyo ug dokumento sa barangay (Clearances, Certificates, Barangay ID, ug uban pa), oras sa opisina, ordinansa, ug announcements.",
+                "en": "What do you need? I can help with all official barangay services and documents (Clearances, Certificates, Barangay ID, etc.), office hours, ordinances, and announcements.",
             }
             return self._build_response(scope_messages.get(selected_language, scope_messages["en"]), [], False, "OUT_OF_SCOPE", 1.0)
         

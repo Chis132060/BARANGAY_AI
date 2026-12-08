@@ -1,4 +1,6 @@
 import { fetchDocumentRequests, updateRequestStatus, verifyPayment, recordOfficePayment, DocumentRequestItem } from "../actions";
+import { readTemplateSettings } from "@/lib/template-settings";
+import { DEFAULT_TEMPLATE_SETTINGS, type DocumentTemplateSettings } from "@/lib/template-settings-schema";
 import { RequestsClient } from "./components/RequestsClient";
 
 export const metadata = {
@@ -8,11 +10,17 @@ export const metadata = {
 
 export default async function DocumentRequestsPage() {
   let initialRequests: DocumentRequestItem[] = [];
+  let initialTemplateSettings: DocumentTemplateSettings = DEFAULT_TEMPLATE_SETTINGS;
   let loadError = false;
 
   try {
-    initialRequests = await fetchDocumentRequests();
-  } catch (err) {
+    const [reqs, tplSettings] = await Promise.all([
+      fetchDocumentRequests(),
+      readTemplateSettings().catch(() => DEFAULT_TEMPLATE_SETTINGS),
+    ]);
+    initialRequests = reqs;
+    initialTemplateSettings = tplSettings;
+  } catch (err: any) {
     console.error("Unable to load document requests:", err);
     loadError = true;
     // Never display fabricated resident requests when the database is unavailable.
@@ -27,11 +35,12 @@ export default async function DocumentRequestsPage() {
         </div>
       )}
       <RequestsClient
-      initialRequests={initialRequests}
-      onRefresh={fetchDocumentRequests}
-      onUpdateStatus={updateRequestStatus}
-      onVerifyPayment={verifyPayment}
-      onRecordPayment={recordOfficePayment}
+        initialRequests={initialRequests}
+        initialTemplateSettings={initialTemplateSettings}
+        onRefresh={fetchDocumentRequests}
+        onUpdateStatus={updateRequestStatus}
+        onVerifyPayment={verifyPayment}
+        onRecordPayment={recordOfficePayment}
       />
     </div>
   );

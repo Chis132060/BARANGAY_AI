@@ -1,0 +1,20 @@
+{
+  "country_header": "Republic of the Philippines",
+  "province": "Province of Agusan del Norte",
+  "city_municipality": "City of Butuan",
+  "barangay_name": "BARANGAY TANDANG SORA",
+  "office_title": "Office of the Punong Barangay",
+  "office_address": "Barangay Hall, Tandang Sora, Butuan City",
+  "contact_number": "(085) 815-0000",
+  "captain_name": "HON. HIGINIO S. CASTAÑARES",
+  "secretary_name": "MARIA ELENA C. CRUZ",
+  "primary_color": "#1e3a8a",
+  "accent_color": "#2563eb",
+  "left_seal_url": "/city-seal.png",
+  "right_seal_url": "/logo.png",
+  "watermark_enabled": true,
+  "id_card_validity_months": 24,
+  "footer_note": "Not valid without official Barangay Dry Seal.",
+  "ai_chatbot_enabled": true,
+  "service_templates": {}
+}

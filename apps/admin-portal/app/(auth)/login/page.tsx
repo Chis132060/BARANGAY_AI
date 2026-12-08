@@ -61,7 +61,7 @@ export default function LoginPage() {
           {/* Bottom Quote */}
           <div className="relative border-t border-white/15 pt-5">
             <p className="text-blue-100/70 text-xs italic leading-relaxed">
-              "Empowering local government units with modern, accessible, and efficient barangay management."
+              &ldquo;Empowering local government units with modern, accessible, and efficient barangay management.&rdquo;
             </p>
           </div>
         </div>

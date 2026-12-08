@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { checkUserPermission } from "../administration/rbac-actions";
 
 export interface ResidentListItem {
@@ -23,6 +24,7 @@ export interface ResidentListItem {
   verification_status?: "Pending" | "Verified" | "Rejected";
   id_type?: string;
   id_photo_url?: string;
+  avatar_url?: string | null;
   address?: {
     house_number?: string;
     street?: string;
@@ -86,9 +88,30 @@ export async function fetchResidents(search = "", filter = "All"): Promise<Resid
     return matchesSearch && matchesCategory;
   });
 
+  const avatarByUserId = new Map<string, string>();
+  const linkedUserIds = new Set(
+    filtered.map((resident: any) => resident.user_id).filter((id: unknown): id is string => typeof id === "string" && id.length > 0)
+  );
+  if (linkedUserIds.size > 0) {
+    try {
+      const admin = createAdminClient();
+      const { data: authUsers } = await admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
+      for (const u of authUsers?.users || []) {
+        if (!linkedUserIds.has(u.id)) continue;
+        const avatar = u.user_metadata?.avatar_url;
+        if (typeof avatar === "string" && avatar.startsWith("https://")) {
+          avatarByUserId.set(u.id, avatar);
+        }
+      }
+    } catch {
+      // Optional avatar lookup must never block loading the resident registry.
+    }
+  }
+
   // Cast address relation response object safely
   return filtered.sort((a: any,b: any) => String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || "")) || String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(a.id).localeCompare(String(b.id))).map((res: any) => ({
     ...res,
+    avatar_url: res.user_id ? (avatarByUserId.get(res.user_id) ?? null) : null,
     address: Array.isArray(res.address) ? res.address[0] : res.address,
   })) as ResidentListItem[];
 }
@@ -230,7 +253,8 @@ export async function fetchPendingVerifications(): Promise<PendingResident[]> {
     `)
     .eq("verification_status", "Pending")
     .not("user_id", "is", null)
-    .order("updated_at", { ascending: false }).order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    .order("updated_at", { ascending: false });
 
   if (error) throw new Error(error.message);
 
@@ -332,6 +356,16 @@ export async function approveResident(residentId: string): Promise<{ success: bo
 
   if (error) throw new Error(error.message);
   if (!updatedResident) throw new Error("Resident approval did not update a record. Check the resident ID and RLS permissions.");
+
+  // Confirm Supabase Auth email upon staff verification so approved residents can sign in immediately.
+  if (target?.user_id) {
+    try {
+      const adminClient = createAdminClient();
+      await adminClient.auth.admin.updateUserById(target.user_id, { email_confirm: true });
+    } catch (confirmErr) {
+      console.warn("Unable to mark auth email confirmed on approval:", confirmErr);
+    }
+  }
 
   // Send resident notification
   if (target?.user_id) {

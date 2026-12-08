@@ -118,7 +118,7 @@ export function ResidentForm({ onSuccess, onCancel }: ResidentFormProps) {
             <div>
               <p className="text-sm font-semibold text-green-800">Credentials emailed ✓</p>
               <p className="text-xs text-green-700 mt-0.5">
-                Login credentials have been sent to the resident's email address. They can log in using their email and the password from the email.
+                Login credentials have been sent to the resident&apos;s email address. They can log in using their email and the password from the email.
               </p>
             </div>
           </div>
@@ -163,7 +163,7 @@ export function ResidentForm({ onSuccess, onCancel }: ResidentFormProps) {
               </div>
 
               <p className="text-[10px] text-gray-400 mt-3 text-center">
-                Login at your Barangay's resident portal. Keep this slip private.
+                Login at your Barangay&apos;s resident portal. Keep this slip private.
               </p>
             </div>
 

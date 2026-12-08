@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -242,6 +243,45 @@ export async function deleteSystemUser(id: string): Promise<void> {
   const { error } = await supabase.from("users").delete().eq("id", id);
   if (error) throw new Error(error.message);
   await writeAuditLog("DELETE", "administration", `Deleted user ${id}`);
+}
+
+export async function resetUserPassword(targetUserId: string, newPassword: string): Promise<void> {
+  const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !(await checkUserPermission(user.id, "administration", "canEdit"))) {
+    throw new Error("Unauthorized.");
+  }
+
+  const trimmedId = targetUserId?.trim();
+  if (!trimmedId) {
+    throw new Error("Target user is required.");
+  }
+
+  if (typeof newPassword !== "string" || newPassword.trim().length < 8 || newPassword.length > 128) {
+    throw new Error("Password must be between 8 and 128 characters.");
+  }
+
+  const { data: targetRow, error: targetError } = await supabase
+    .from("users")
+    .select("id")
+    .eq("id", trimmedId)
+    .maybeSingle();
+
+  if (targetError || !targetRow) {
+    throw new Error("User account not found.");
+  }
+
+  const adminClient = createAdminClient();
+  const { error } = await adminClient.auth.admin.updateUserById(trimmedId, {
+    password: newPassword,
+    email_confirm: true,
+  });
+
+  if (error) {
+    throw new Error(error.message || "Unable to update user password.");
+  }
+
+  await writeAuditLog("RESET_PASSWORD", "administration", `Reset password for user ${trimmedId}`);
 }
 
 // ─── Permission Check (server-side) ─────────────────────────────────────────

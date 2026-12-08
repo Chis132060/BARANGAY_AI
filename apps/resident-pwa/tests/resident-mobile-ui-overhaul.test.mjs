@@ -119,7 +119,7 @@ test("chat fits its app-shell viewport and input remains above bottom nav", () =
   assert.match(shell, /resident-screen min-h-0 min-w-0 flex-1/);
   assert.doesNotMatch(shell, /paddingBottom: "var\(--bottom-nav-height\)"/);
   assert.match(nav, /data-mobile-nav-bar="true"/);
-  assert.match(nav, /grid h-\[66px\] w-full max-w-md grid-cols-5/);
+  assert.match(nav, /grid h-14 w-full max-w-\[332px\] grid-cols-5/);
   assert.match(nav, /env\(safe-area-inset-bottom, 0px\)/);
   assert.match(chat, /flex h-full min-h-0 max-w-lg/);
   assert.match(read("../app/(app)/chat/page.tsx"), /h-full min-h-0 w-full/);
@@ -142,25 +142,22 @@ test("mobile viewport supports iOS zoom, safe area and nonoverlaying navigation"
   assert.match(directory, /text-base text-slate-900 outline-none/);
 });
 
-test("classic labeled navigation is clean, responsive, accessible, and safe-area aware", () => {
+test("floating rounded pill icon-only navigation is accessible and safe-area aware", () => {
   const nav = read("../components/layout/BottomNav.tsx");
   const shell = read("../app/(app)/layout.tsx");
   for (const path of ["/home", "/requests", "/announcements", "/chat", "/profile"]) {
     assert.ok(nav.includes('path: "' + path + '"'), path + " route must remain unchanged");
   }
   for (const label of ["Home", "Requests", "Updates", "Ate Sora", "Profile"]) {
-    assert.ok(nav.includes('label: "' + label + '"'), label + " label should be shown");
+    assert.ok(nav.includes('label: "' + label + '"'), label + " accessible label must exist");
   }
   assert.match(nav, /data-mobile-nav-bar="true"/);
-  assert.match(nav, /grid h-\[66px\] w-full max-w-md grid-cols-5/);
-  assert.match(nav, /border-t border-slate-200 bg-white/);
-  assert.ok(nav.includes('w-full truncate text-[10px]'));
-  assert.match(nav, /<Icon className="h-\[22px\] w-\[22px\]"/);
-  assert.match(nav, /active \? "bg-blue-50" : "bg-transparent/);
+  assert.match(nav, /rounded-full border border-slate-200\/80 bg-white/);
+  assert.match(nav, /grid-cols-5/);
+  assert.match(nav, /bg-blue-600 text-white shadow-xs/);
+  assert.match(nav, /<span className="sr-only">\{label\}<\/span>/);
+  assert.match(nav, /<Icon className="h-5 w-5"/);
   assert.match(nav, /pathname === path \|\| pathname\.startsWith\(path \+ "\/"\)/);
-  assert.match(nav, /\[@media\(hover:hover\)\]:hover:text-blue-700/);
-  assert.doesNotMatch(nav, /rounded-full border border-slate-200 bg-white/);
-  assert.doesNotMatch(nav, /bg-\[#e5f1ff\]/);
   assert.match(nav, /aria-current=\{active \? "page" : undefined\}/);
   assert.match(nav, /aria-label=\{count \?/);
   assert.match(nav, /count > 9 \? "9\+" : count/);
@@ -168,7 +165,7 @@ test("classic labeled navigation is clean, responsive, accessible, and safe-area
   assert.match(nav, /env\(safe-area-inset-left, 0px\)/);
   assert.match(nav, /env\(safe-area-inset-right, 0px\)/);
   assert.doesNotMatch(nav, /className="fixed bottom-0/);
-  assert.match(shell, /<BottomNav \/>/);
+  assert.match(shell, /<BottomNav overlay=\{!isChat\} \/>/);
   assert.doesNotMatch(shell, /paddingBottom: "var\(--bottom-nav-height\)"/);
 });
 

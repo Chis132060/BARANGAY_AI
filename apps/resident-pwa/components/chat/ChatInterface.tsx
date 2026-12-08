@@ -18,7 +18,7 @@ import { useTTS, TTSLanguage } from "@/hooks/useTTS";
 import { useSTT } from "@/hooks/useSTT";
 import { useSoraVoiceConversation } from "@/hooks/useSoraVoiceConversation";
 import { SoraRealtimeControls } from "./SoraRealtimeControls";
-import { DOCUMENT_FORMS, isDocumentFormId, requestedDocumentForm } from "@/lib/ai/document-forms";
+import { DOCUMENT_FORMS, isDocumentFormId, requestedDocumentForm, matchDynamicCatalogService } from "@/lib/ai/document-forms";
 import { getVerifiedQuestionSuggestions } from "@/lib/ai/policy-knowledge";
 import { matchServiceFaq } from "@/lib/ai/verified-service-faq";
 import { getGuestGuideReply } from "@/lib/ai/sora-guest-guide";
@@ -28,6 +28,53 @@ import { getAIGreeting, AI_NAME } from "../../lib/ai/config";
 import Link from "next/link";
 
 const SORA_AVATAR = "/ate-sora.jpg";
+
+function renderFormattedMessage(text: string, isUser: boolean) {
+  if (isUser) {
+    return <p className="whitespace-pre-line break-words [overflow-wrap:anywhere]">{text}</p>;
+  }
+  const lines = text.split(/\r?\n/);
+  return (
+    <div className="space-y-1.5 break-words [overflow-wrap:anywhere]">
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={idx} className="h-1" />;
+        const numbered = trimmed.match(/^(\d+)\.\s+(.*)$/);
+        if (numbered) {
+          const [, num, rest] = numbered;
+          const dashIdx = rest.indexOf(" — ");
+          const head = dashIdx > 0 ? rest.slice(0, dashIdx) : rest;
+          const tail = dashIdx > 0 ? rest.slice(dashIdx + 3) : "";
+          return (
+            <div key={idx} className="flex items-start gap-2 rounded-xl border border-slate-100 bg-slate-50/90 px-2.5 py-2">
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-100 text-[10px] font-bold text-blue-700">
+                {num}
+              </span>
+              <div className="min-w-0 text-[12px] leading-snug text-slate-700">
+                <span className="font-semibold text-slate-900">{head}</span>
+                {tail ? <span> — {tail}</span> : null}
+              </div>
+            </div>
+          );
+        }
+        const bulleted = trimmed.match(/^[•\-]\s+(.*)$/);
+        if (bulleted) {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-1 text-[12.5px] leading-relaxed text-slate-700">
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" aria-hidden="true" />
+              <span>{bulleted[1]}</span>
+            </div>
+          );
+        }
+        return (
+          <p key={idx} className="text-[12.5px] leading-relaxed text-slate-700">
+            {trimmed}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
 const VOICE_GREETING: Record<TTSLanguage, string> = {
   tgl: "Kumusta! Ako si Ate Sora. Pindutin ang Fast Talk para mabilis akong sumagot, o Record instead kung kailangan.",
   ceb: "Maayong adlaw! Ako si Ate Sora. I-tap ang Fast Talk para dali akong makatubag, o Record instead.",
@@ -92,6 +139,7 @@ export function ChatInterface() {
   const [offlineCatalogCount, setOfflineCatalogCount] = useState<number | null>(null);
   const startupRequestHandledRef = useRef(false);
   const [userInitials, setUserInitials] = useState<string>("");
+  const [userAvatarUrl, setUserAvatarUrl] = useState<string | null>(null);
   const [showGuestModal, setShowGuestModal] = useState(false);
   const [rateLimited, setRateLimited] = useState(false);
   const [sessionId, setSessionId] = useState<string>(() => uuidv4());
@@ -108,6 +156,7 @@ export function ChatInterface() {
   const [ttsLang, setTtsLang] = useState<TTSLanguage>("tgl");
   const [showLanguagePicker, setShowLanguagePicker] = useState(false);
   const [serviceDirectoryOpen, setServiceDirectoryOpen] = useState(false);
+  const [serviceCatalog, setServiceCatalog] = useState<Array<{ id: string; name: string; description: string | null }>>([]);
   const [voiceMode, setVoiceMode] = useState(false);
   const [realtimeSpeaking, setRealtimeSpeaking] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
@@ -180,7 +229,7 @@ export function ChatInterface() {
       setIsLoggedIn(!!user);
       setAuthUserId(user?.id ?? null);
       setCachedAuthUnverified(!!user && unverified);
-      if (!user) { setUserInitials(""); return; }
+      if (!user) { setUserInitials(""); setUserAvatarUrl(null); return; }
       const rawName =
         user.user_metadata?.full_name ||
         user.user_metadata?.name ||
@@ -193,6 +242,11 @@ export function ChatInterface() {
         .toUpperCase()
         .slice(0, 2);
       setUserInitials(initials || "U");
+      setUserAvatarUrl(
+        typeof user.user_metadata?.avatar_url === "string" && user.user_metadata.avatar_url
+          ? user.user_metadata.avatar_url
+          : null
+      );
     }
     async function checkAuth() {
       try {
@@ -227,16 +281,18 @@ export function ChatInterface() {
     let active = true;
     void loadPublicSnapshot<OfflineDocument[]>("document-types")
       .then(snapshot => {
-        if (active && snapshot && Array.isArray(snapshot.data))
+        if (active && snapshot && Array.isArray(snapshot.data)) {
           setOfflineCatalogCount(snapshot.data.length);
+          setServiceCatalog(snapshot.data.map(d => ({ id: String(d.id || d.name), name: d.name, description: d.description ?? null })));
+        }
       }).catch(() => {});
     return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    if (!authChecked || !authUserId || !isLoggedIn || cachedAuthUnverified || !isOnline) return;
+    if (!authChecked || !isOnline) return;
     let active = true;
-    async function refreshGuide() {
+    async function loadLiveCatalog() {
       try {
         const { data, error } = await supabase.from("document_types")
           .select("id,name,description").order("name").limit(100);
@@ -248,13 +304,16 @@ export function ChatInterface() {
             description: typeof row.description === "string" ? row.description.slice(0, 380) : null,
           }));
         if (!safe.length || !active) return;
-        await savePublicSnapshot("document-types", safe, 24 * 60 * 60 * 1000);
-        if (active) setOfflineCatalogCount(safe.length);
+        setServiceCatalog(safe);
+        if (authUserId && isLoggedIn && !cachedAuthUnverified) {
+          await savePublicSnapshot("document-types", safe, 24 * 60 * 60 * 1000);
+          if (active) setOfflineCatalogCount(safe.length);
+        }
       } catch {
         // Retain the existing public snapshot if the network fails.
       }
     }
-    void refreshGuide();
+    void loadLiveCatalog();
     return () => { active = false; };
   }, [authChecked, authUserId, isLoggedIn, cachedAuthUnverified, isOnline, supabase]);
 
@@ -585,7 +644,15 @@ export function ChatInterface() {
 
     const userText = text.trim();
     const urgentSafety = getUrgentSafetyReply(userText, ttsLang);
-    const userFormRequest = detectFormTrigger(userText, isLoggedIn);
+    const shortcutTrigger = detectFormTrigger(userText, isLoggedIn);
+    const dynamicCatalogMatch = !shortcutTrigger.formType && !shortcutTrigger.guestActionTrigger
+      ? matchDynamicCatalogService(userText, serviceCatalog)
+      : null;
+    const userFormRequest = shortcutTrigger.formType || shortcutTrigger.guestActionTrigger
+      ? shortcutTrigger
+      : dynamicCatalogMatch
+        ? (isLoggedIn ? { formType: "catalog", formTitle: dynamicCatalogMatch.name } : { guestActionTrigger: true })
+        : {};
     setInput("");
     setRateLimited(false);
 
@@ -638,13 +705,16 @@ export function ChatInterface() {
     // a chat quota, or a functioning LLM backend before the actual form appears.
     // InChatFormCard fetches the authoritative document catalog and performs
     // server-side authenticated submission; no AI-provided requirements are trusted.
+    const buildFormReplyText = (title: string) =>
+      ttsLang === "ceb"
+        ? `Ani ang aplikasyon para sa ${title}. Ang mga rekisitos kuhaon gikan sa tinuod nga barangay service catalog. Wala pay napasa nga request.`
+        : ttsLang === "en"
+          ? `Here is your ${title} application. Requirements are loaded from the barangay service catalog. Nothing is submitted until you confirm the form.`
+          : `Narito ang ${title} application. Mula sa barangay service catalog ang requirements. Wala pang request na nasusumite hangga't hindi mo kinukumpirma ang form.`;
+
     if (userFormRequest.formType && isDocumentFormId(userFormRequest.formType)) {
       const formTitle = DOCUMENT_FORMS[userFormRequest.formType].title;
-      const formReplyText = ttsLang === "ceb"
-        ? `Ani ang aplikasyon para sa ${formTitle}. Ang mga rekisitos kuhaon gikan sa tinuod nga barangay service catalog. Wala pay napasa nga request.`
-        : ttsLang === "en"
-          ? `Here is your ${formTitle} application. Requirements are loaded from the barangay service catalog. Nothing is submitted until you confirm the form.`
-          : `Narito ang ${formTitle} application. Mula sa barangay service catalog ang requirements. Wala pang request na nasusumite hangga't hindi mo kinukumpirma ang form.`;
+      const formReplyText = buildFormReplyText(formTitle);
       setMessages((prev) => [...prev, {
         id: `ai-form-${uuidv4()}`,
         sender: "ai", text: formReplyText,
@@ -652,6 +722,19 @@ export function ChatInterface() {
         timestamp: Date.now(),
       }]);
       if (isLoggedIn) void persistLocalExchange(userText, formReplyText, userFormRequest.formType, [], sessionId);
+      voiceRequestInFlightRef.current = false;
+      return;
+    }
+    if (userFormRequest.formType === "catalog" && userFormRequest.formTitle) {
+      const formTitle = userFormRequest.formTitle;
+      const formReplyText = buildFormReplyText(formTitle);
+      setMessages((prev) => [...prev, {
+        id: `ai-form-${uuidv4()}`,
+        sender: "ai", text: formReplyText,
+        formType: "catalog", formTitle,
+        timestamp: Date.now(),
+      }]);
+      if (isLoggedIn) void persistLocalExchange(userText, formReplyText, "catalog", [], sessionId);
       voiceRequestInFlightRef.current = false;
       return;
     }
@@ -835,7 +918,7 @@ export function ChatInterface() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
-    <div className="relative mx-auto flex h-full min-h-0 max-w-lg w-full flex-col overflow-hidden bg-white">
+    <div className="relative mx-auto w-full flex h-full min-h-0 max-w-lg flex-col overflow-hidden bg-slate-50/70">
 
       {/* Header */}
       <div className="px-4 py-3 bg-white border-b border-gray-100 flex items-center justify-between shrink-0">
@@ -947,8 +1030,8 @@ export function ChatInterface() {
       )}
 
       {/* Messages */}
-      <div ref={messagesScrollRef} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-white no-scrollbar">
-        <div className="p-4 space-y-4">
+      <div ref={messagesScrollRef} className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-slate-50/70 no-scrollbar">
+        <div className="px-3.5 py-4 space-y-4">
 
           {/* Welcome hero — shown only before first user message */}
           {isWelcomeOnly && (
@@ -1009,18 +1092,18 @@ export function ChatInterface() {
                   )
                 )}
 
-                <div className={`${m.formType ? "w-full min-w-0 max-w-[calc(100%-2.5rem)]" : "max-w-[85%]"} flex flex-col space-y-1.5 ${isUser ? "items-end" : "items-start"}`}>
+                <div className={`${m.formType ? "w-full min-w-0 max-w-[calc(100%-2.5rem)]" : "max-w-[88%]"} flex flex-col space-y-1.5 ${isUser ? "items-end" : "items-start"}`}>
                   {/* Bubble */}
-                  <div role={m.isReceipt ? "status" : undefined} className={`px-4 py-3 text-xs leading-relaxed ${
+                  <div role={m.isReceipt ? "status" : undefined} className={`px-3.5 py-3 text-xs leading-relaxed ${
                     isUser
-                      ? "bg-blue-600 text-white rounded-2xl rounded-br-sm font-medium shadow-2xs"
+                      ? "bg-blue-600 text-white rounded-2xl rounded-br-sm font-medium shadow-xs"
                       : m.isError
-                      ? "bg-gray-50 text-gray-600 rounded-2xl rounded-bl-sm border border-gray-200"
-                      : "bg-gray-50 text-gray-800 rounded-2xl rounded-bl-sm border border-gray-100"
+                      ? "bg-white text-slate-600 rounded-2xl rounded-bl-sm border border-red-200 shadow-2xs"
+                      : "bg-white text-slate-800 rounded-2xl rounded-bl-sm border border-slate-200/80 shadow-2xs"
                   }`}>
                     {m.isOfflineGuide && <span className="mb-1.5 block text-[10px] font-semibold text-amber-700">Offline Quick Guide · not submitted</span>}
                     {m.isGuestGuide && <span className="mb-1.5 block text-[10px] font-semibold text-blue-700">Guest Quick Guide · no AI request sent</span>}
-                    <p className="whitespace-pre-line break-words [overflow-wrap:anywhere]">{m.text}</p>
+                    {renderFormattedMessage(m.text, isUser)}
                     {m.isReceipt && <Link href="/requests" className="mt-2 inline-flex min-h-11 items-center font-bold text-blue-700 underline">View My Requests</Link>}
                   </div>
 
@@ -1053,34 +1136,50 @@ export function ChatInterface() {
                     </div>
                   )}
 
-                  {/* Citation badges — neutral style */}
-                  {!isUser && m.citations && m.citations.length > 0 && (
-                    <div className="flex flex-wrap gap-1 px-1">
-                      {m.citations.slice(0, 4).map((cid) => {
+                  {/* Citation badges — deduplicated compact style */}
+                  {!isUser && m.citations && m.citations.length > 0 && (() => {
+                    const seen = new Set<string>();
+                    const unique = m.citations.filter((cid) => {
+                      const ordMatch = cid.match(/\b(\d{4}-\d{4})\b/);
+                      const k = ordMatch ? ordMatch[1] : cid;
+                      if (seen.has(k)) return false;
+                      seen.add(k);
+                      return true;
+                    }).slice(0, 3);
+                    return (
+                    <div className="flex flex-wrap gap-1.5 px-1">
+                      {unique.map((cid) => {
                         const candidate = cid.match(/https:\/\/[^\s;]+/i)?.[0];
                         // Only known Philippine government domains may become
                         // external links. Other references stay plain text.
                         const officialUrl = candidate && /^https:\/\/(?:[a-z0-9-]+\.)*gov\.ph(?:\/|$)/i.test(candidate)
                           ? candidate : null;
-                        const label = cid.split(";")[0].replace(/;?\s*Official source:.*/i, "").slice(0, 110);
+                        const label = cid
+                          .split(";")[0]
+                          .replace(/\s*\[[^\]]+\]\s*/g, "")
+                          .replace(/;?\s*Official source:.*/i, "")
+                          .slice(0, 85);
                         return officialUrl ? (
                           <a key={cid} href={officialUrl} target="_blank" rel="noopener noreferrer"
-                            className="max-w-full break-words rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-semibold text-blue-700 underline hover:bg-blue-100">
-                            <FileText className="mr-1 inline h-3 w-3" aria-hidden="true" />{label} · Official source
+                            className="inline-flex items-center gap-1 max-w-full rounded-full border border-blue-200 bg-blue-50/90 px-2.5 py-1 text-[10px] font-semibold text-blue-700 hover:bg-blue-100 transition-colors">
+                            <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span className="truncate max-w-[210px]">{label}</span>
                           </a>
                         ) : (
-                          <span key={cid} className="max-w-full break-words rounded-lg border border-gray-200 bg-gray-50 px-2.5 py-1 text-[10px] font-medium text-gray-600">
-                            <FileText className="mr-1 inline h-3 w-3" aria-hidden="true" />{label}
+                          <span key={cid} className="inline-flex items-center gap-1 max-w-full rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[10px] font-medium text-slate-600">
+                            <FileText className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span className="truncate max-w-[210px]">{label}</span>
                           </span>
                         );
                       })}
                       {!m.contextUsed && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-gray-50 text-gray-400 text-[10px] font-medium rounded-full border border-gray-200">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-white text-slate-400 text-[10px] font-medium rounded-full border border-slate-200">
                           <AlertCircle className="h-2.5 w-2.5" /> Official Record
                         </span>
                       )}
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Dynamic In-Chat Form */}
                   {m.formType && m.formTitle && (
@@ -1108,14 +1207,23 @@ export function ChatInterface() {
                   )}
                 </div>
 
-                {/* User avatar — initials when logged in, icon when guest */}
+                {/* User avatar — uploaded profile photo when available, initials when logged in, icon when guest */}
                 {isUser && (
-                  <div className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 mt-0.5 text-[10px] font-bold ${
-                    isLoggedIn && userInitials
-                      ? "bg-blue-600 text-white"
-                      : "bg-gray-100 text-gray-500 border border-gray-200"
+                  <div className={`h-7 w-7 overflow-hidden rounded-full flex items-center justify-center shrink-0 mt-0.5 text-[10px] font-bold ${
+                    isLoggedIn && userAvatarUrl
+                      ? "bg-slate-100 ring-1 ring-blue-100"
+                      : isLoggedIn && userInitials
+                        ? "bg-blue-600 text-white"
+                        : "bg-gray-100 text-gray-500 border border-gray-200"
                   }`}>
-                    {isLoggedIn && userInitials ? userInitials : <User className="h-3.5 w-3.5" />}
+                    {isLoggedIn && userAvatarUrl ? (
+                      <img
+                        src={userAvatarUrl}
+                        alt="You"
+                        onError={() => setUserAvatarUrl(null)}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : isLoggedIn && userInitials ? userInitials : <User className="h-3.5 w-3.5" />}
                   </div>
                 )}
               </div>
@@ -1159,27 +1267,27 @@ export function ChatInterface() {
         </div>
       )}
 
-      {/* Persistent topic chips during conversation — with right fade */}
+      {/* Unified bottom dock: compact topic chips + composer */}
       {!isWelcomeOnly && (
-        <div className="relative border-t border-gray-100 shrink-0">
-          <div className="px-3 py-1.5 bg-gray-50/80 flex gap-1.5 overflow-x-auto no-scrollbar">
+        <div className="relative border-t border-slate-200/70 bg-white/95 shrink-0">
+          <div className="px-3 pt-2 pb-1 flex gap-1.5 overflow-x-auto no-scrollbar">
             {verifiedSuggestions.slice(0, 5).map((s) => (
               <button
                 key={s.topicId}
                 type="button"
                 onClick={() => handleSuggestion(s.query)}
-                className="min-h-9 shrink-0 rounded-full border border-gray-200 bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-100"
+                className="shrink-0 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50/80 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 transition-colors"
               >
                 {s.label}
               </button>
             ))}
             <button type="button" onClick={() => setServiceDirectoryOpen(true)}
-              className="min-h-9 shrink-0 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-bold text-blue-800">
+              className="shrink-0 whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700 hover:bg-blue-100 transition-colors">
               All services
             </button>
           </div>
-          {/* Fade-out gradient on the right */}
-          <div className="absolute right-0 top-0 bottom-0 w-10 bg-gradient-to-l from-gray-50 to-transparent pointer-events-none" />
+          {/* Subtle fade-out gradient on the right */}
+          <div className="absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-white to-transparent pointer-events-none" />
         </div>
       )}
 
@@ -1267,22 +1375,22 @@ export function ChatInterface() {
         ref={formRef}
         data-chat-composer="true"
         onSubmit={handleSend}
-        className="flex shrink-0 items-center gap-2 border-t border-gray-100 bg-white px-3 py-3"
+        className={`flex shrink-0 items-center gap-2 bg-white px-3 pb-2.5 ${isWelcomeOnly ? "border-t border-slate-200/70 pt-2.5" : "pt-1"}`}
       >
-        <div className={`flex min-h-12 min-w-0 flex-1 items-center gap-2 rounded-2xl border px-3 py-1 transition-all ${
+        <div className={`flex min-h-11 min-w-0 flex-1 items-center gap-1.5 rounded-2xl border px-3 py-1 transition-all ${
           isListening
             ? "border-red-300 bg-red-50/40"
-            : "border-gray-200 bg-gray-50 focus-within:border-blue-300 focus-within:bg-white"
+            : "border-slate-200 bg-slate-50/80 focus-within:border-blue-300 focus-within:bg-white"
         }`}>
           <input
             type="text"
             aria-label="Ask Ate Sora a question"
             placeholder={
               isListening
-                ? `Listening in ${ttsLang === "ceb" ? "Cebuano" : ttsLang === "tgl" ? "Tagalog" : "English"}...`
+                ? `Listening in ${ttsLang === "ceb" ? "Cebuano" : ttsLang === "tgl" ? "Tagalog" : "English"}…`
                 : isLoggedIn
-                ? "Ask me anything about barangay services..."
-                : "Ask about clearance, policies, office hours..."
+                ? "Ask Ate Sora anything…"
+                : "Ask about clearances or policies…"
             }
             value={input}
             onChange={(e) => setInput(e.target.value)}

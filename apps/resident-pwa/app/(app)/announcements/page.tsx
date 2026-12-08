@@ -8,7 +8,7 @@ import { queueProgramIntent, listProgramIntents } from "@/lib/offline/program-in
 import { markAnnouncementsSeen } from "@/lib/navigation/nav-badges";
 
 interface Announcement {
-  id: string; title: string; description: string; category: string; created_at: string; event_start_at: string | null; event_end_at: string | null; venue: string | null;
+  id: string; title: string; description: string; category: string; image_url: string | null; created_at: string; event_start_at: string | null; event_end_at: string | null; venue: string | null;
 }
 interface PublicOrganization { id: string; name: string; description: string | null; org_type: string; president: string | null; contact: string | null; }
 interface Program {
@@ -29,6 +29,18 @@ interface SourceArchiveRecord {
   scope: "Local historical event" | "Barangay participation" | "Citywide coverage" | "Citywide reference" | "Historical address";
 }
 
+function getArchiveImage(record: SourceArchiveRecord): string {
+  if (record.section === "organization") return "/updates/organization-meeting.jpg";
+  const text = record.title.toLowerCase();
+  if (text.includes("clean")) return "/updates/cleanup.jpg";
+  if (text.includes("rabies") || text.includes("vaccin")) return "/updates/antirabies.jpg";
+  if (text.includes("folk dance") || text.includes("basketball") || text.includes("assembly") || text.includes("sk ")) {
+    return "/updates/assembly.jpg";
+  }
+  if (text.includes("road") || text.includes("closure")) return "/updates/barangay-hall.jpg";
+  return "/updates/program-livelihood.jpg";
+}
+
 function SourceArchiveCard({ record }: { record: SourceArchiveRecord }) {
   const date = record.source_date ?? record.event_date;
   const label = record.section === "program"
@@ -38,6 +50,11 @@ function SourceArchiveCard({ record }: { record: SourceArchiveRecord }) {
       : "Past report — not a current barangay advisory";
   return (
     <article className="space-y-2 rounded-2xl border border-blue-100 bg-white p-4 shadow-sm">
+      <img
+        src={getArchiveImage(record)}
+        alt={record.title}
+        className="h-40 w-full rounded-xl bg-slate-100 object-cover"
+      />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="rounded-full bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-800">{record.scope}</span>
         {date && <span className="text-[11px] text-slate-500">{record.source_date ? "Reported" : "Event"}: {new Date(date + "T12:00:00+08:00").toLocaleDateString("en-PH", {timeZone:"Asia/Manila",year:"numeric",month:"short",day:"numeric"})}</span>}
@@ -101,6 +118,8 @@ export default function AnnouncementsPage() {
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [activeTab, setActiveTab] = useState<"programs" | "organizations" | "announcements">("announcements");
   const [selectedProgram, setSelectedProgram] = useState<Program | null>(null);
+  const [selectedAnnouncement, setSelectedAnnouncement] = useState<Announcement | null>(null);
+  const [pendingAnnouncementId, setPendingAnnouncementId] = useState<string | null>(null);
   const lastLoadAt = useRef(0);
   const announcementsRef = useRef<Announcement[]>([]);
   const programsRef = useRef<Program[]>([]);
@@ -190,7 +209,7 @@ export default function AnnouncementsPage() {
   }
 
   useEffect(() => {
-    if (!selectedProgram) return;
+    if (!selectedProgram && !selectedAnnouncement) return;
     const main = document.querySelector("main");
     const previousMainOverflowY = main instanceof HTMLElement ? main.style.overflowY : "";
     const previousBodyOverflow = document.body.style.overflow;
@@ -200,7 +219,7 @@ export default function AnnouncementsPage() {
       if (main instanceof HTMLElement) main.style.overflowY = previousMainOverflowY;
       document.body.style.overflow = previousBodyOverflow;
     };
-  }, [selectedProgram]);
+  }, [selectedProgram, selectedAnnouncement]);
 
   useEffect(() => {
     const client=createClient();
@@ -286,7 +305,7 @@ export default function AnnouncementsPage() {
       const requestTimeout = window.setTimeout(() => requestController.abort(), 12_000);
       try {
         const [ann, prog, org, archive] = await Promise.all([
-          supabase.from("announcements").select("id,title,description,category,created_at,event_start_at,event_end_at,venue").eq("status", "Published").order("created_at", { ascending: false }).abortSignal(requestController.signal),
+          supabase.from("announcements").select("id,title,description,category,image_url,created_at,event_start_at,event_end_at,venue").eq("status", "Published").order("created_at", { ascending: false }).abortSignal(requestController.signal),
           supabase.from("barangay_programs").select("id,name,description,category,status,image_url,purok,venue,schedule_details,requirements,registration_open,registration_deadline,registration_opens_at,event_start_at,min_age,max_age").eq("is_public", true).eq("status", "Active").order("created_at", { ascending: false }).abortSignal(requestController.signal),
           supabase.from("barangay_organizations").select("id,name,description,org_type,president,contact").eq("status", "Active").order("name").abortSignal(requestController.signal),
           supabase.from("tandang_sora_source_archive")
@@ -416,13 +435,28 @@ export default function AnnouncementsPage() {
     return () => { active = false; };
   }, [activeTab, announcements]);
 
-  // Direct links from the service directory can open a specific Updates tab.
+  // Direct links from home or service directory can open a specific Updates tab or announcement.
   useEffect(() => {
-    const tab = new URLSearchParams(window.location.search).get("tab");
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get("tab");
+    const announcementId = params.get("announcement");
     if (tab === "programs" || tab === "organizations" || tab === "announcements") {
       setActiveTab(tab);
     }
+    if (announcementId) {
+      setActiveTab("announcements");
+      setPendingAnnouncementId(announcementId);
+    }
   }, []);
+
+  useEffect(() => {
+    if (!pendingAnnouncementId || announcements.length === 0) return;
+    const matched = announcements.find((item) => item.id === pendingAnnouncementId);
+    if (matched) {
+      setSelectedAnnouncement(matched);
+      setPendingAnnouncementId(null);
+    }
+  }, [pendingAnnouncementId, announcements]);
 
   const selectedEligibilityMessage = selectedProgram ? getProgramEligibilityMessage(selectedProgram, residentEligibility) : "";
   const documentedPrograms = sourcedArchive.filter(item => item.section === "program");
@@ -456,7 +490,7 @@ export default function AnnouncementsPage() {
           <article key={p.id} className="space-y-2 rounded-2xl border bg-white p-4 shadow-sm">
             <span className="rounded-full bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-700">{p.category}</span>
             <h3 className="text-sm font-bold text-gray-900">{p.name}</h3>
-            {p.image_url && <img src={p.image_url} alt={p.name} className="w-full max-h-52 rounded-xl object-cover" />}
+            <img src={p.image_url || "/updates/program-livelihood.jpg"} alt={p.name} className="w-full max-h-52 rounded-xl bg-slate-100 object-cover" />
             {p.description && <p className="whitespace-pre-line text-xs text-gray-600 line-clamp-3">{p.description}</p>}
             <div className="space-y-1 text-xs text-gray-500">
               <p>Area: {p.purok || "All Puroks"}</p>
@@ -472,8 +506,8 @@ export default function AnnouncementsPage() {
         {documentedPrograms.map(item => <SourceArchiveCard key={item.id} record={item} />)}
       </section>
       </>}
-      {selectedProgram && <div className="fixed inset-0 z-[60] flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4" role="presentation" onClick={() => setSelectedProgram(null)}>
-        <section role="dialog" aria-modal="true" aria-labelledby="program-detail-title" onClick={(event) => event.stopPropagation()} className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
+      {selectedProgram && <div className="fixed inset-0 !mt-0 z-[60] flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-[2px] sm:p-4" role="presentation" onClick={() => setSelectedProgram(null)}>
+        <section role="dialog" aria-modal="true" aria-labelledby="program-detail-title" onClick={(event) => event.stopPropagation()} className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
           <div className="flex shrink-0 items-center justify-between border-b px-4 py-3 sm:px-5"><span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">{selectedProgram.category}</span><button type="button" aria-label="Close program details" onClick={() => setSelectedProgram(null)} className="rounded-full p-2 text-gray-500 hover:bg-gray-100"><X className="h-5 w-5" /></button></div>
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
           {selectedProgram.image_url && <img src={selectedProgram.image_url} alt={selectedProgram.name} className="mb-4 h-36 w-full rounded-2xl bg-slate-100 object-cover sm:h-40" />}
@@ -502,6 +536,7 @@ export default function AnnouncementsPage() {
         <h2 className="text-base font-bold">Community Organizations</h2>
         {loading ? <p className="text-sm text-gray-500">Loading organizations...</p> : organizations.length === 0 ? <p className="rounded-xl border border-dashed p-5 text-sm text-gray-500">No verified organizations are currently accepting members. Documented historical groups cannot accept applications until staff confirms they are active.</p> : organizations.map(org => (
           <article key={org.id} className="space-y-3 rounded-2xl border bg-white p-4">
+            <img src="/updates/organization-meeting.jpg" alt={org.name} className="h-40 w-full rounded-xl bg-slate-100 object-cover" />
             <span className="text-xs font-bold text-blue-700">{org.org_type}</span>
             <h3 className="text-lg font-bold text-gray-900">{org.name}</h3>
             {org.description && <p className="text-sm leading-relaxed text-gray-700">{org.description}</p>}
@@ -531,11 +566,78 @@ export default function AnnouncementsPage() {
         {loading && <p className="text-sm text-gray-500">Loading announcements...</p>}
         {!loading && announcements.length === 0 && <div className="rounded-xl border border-dashed p-8 text-center"><Megaphone className="mx-auto mb-2 h-6 w-6 text-gray-300" /><p className="text-sm text-gray-500">No verified current barangay notices have been published. See government-sourced historical reports below.</p></div>}
         {announcements.map((a) => (
-          <article key={a.id} className="space-y-2 rounded-2xl border bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between"><span className="text-[10px] font-bold uppercase text-blue-700">{a.category}</span><span className="flex items-center gap-1 text-[10px] text-gray-400"><Calendar className="h-3 w-3" />{new Date(a.created_at).toLocaleDateString()}</span></div>
-            <h3 className="text-sm font-bold">{a.title}</h3>{a.event_start_at && <p className="text-xs font-semibold text-blue-700">Event: {new Date(a.event_start_at).toLocaleString("en-PH",{timeZone:"Asia/Manila",dateStyle:"medium",timeStyle:"short"})} (PH time)</p>}{a.venue && <p className="text-xs text-gray-600">Venue: {a.venue}</p>}<p className="whitespace-pre-line text-xs text-gray-600">{a.description}</p>
+          <article key={a.id} className="overflow-hidden rounded-2xl border bg-white shadow-sm transition-colors hover:border-blue-300">
+            <button
+              type="button"
+              onClick={() => setSelectedAnnouncement(a)}
+              className="block w-full space-y-2 p-4 text-left"
+            >
+              {a.image_url && (
+                <img
+                  src={a.image_url}
+                  alt={a.title}
+                  className="mb-1 h-44 w-full rounded-xl bg-slate-100 object-cover"
+                />
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase text-blue-700">{a.category}</span>
+                <span className="flex items-center gap-1 text-[10px] text-gray-400">
+                  <Calendar className="h-3 w-3" />
+                  {new Date(a.created_at).toLocaleDateString()}
+                </span>
+              </div>
+              <h3 className="text-sm font-bold text-gray-900">{a.title}</h3>
+              {a.event_start_at && (
+                <p className="text-xs font-semibold text-blue-700">
+                  Event: {new Date(a.event_start_at).toLocaleString("en-PH",{timeZone:"Asia/Manila",dateStyle:"medium",timeStyle:"short"})} (PH time)
+                </p>
+              )}
+              {a.venue && <p className="text-xs text-gray-600">Venue: {a.venue}</p>}
+              <p className="whitespace-pre-line text-xs text-gray-600 line-clamp-3">{a.description}</p>
+              <span className="inline-flex items-center gap-1 pt-1 text-xs font-semibold text-blue-700">
+                Read announcement <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+            </button>
           </article>
         ))}
+        {selectedAnnouncement && <div className="fixed inset-0 !mt-0 z-[60] flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-[2px] sm:p-4" role="presentation" onClick={() => setSelectedAnnouncement(null)}>
+          <section role="dialog" aria-modal="true" aria-labelledby="announcement-detail-title" onClick={(event) => event.stopPropagation()} className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b px-4 py-3 sm:px-5">
+              <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold uppercase text-blue-700">{selectedAnnouncement.category}</span>
+              <button type="button" aria-label="Close announcement details" onClick={() => setSelectedAnnouncement(null)} className="rounded-full p-2 text-gray-500 hover:bg-gray-100">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+              {selectedAnnouncement.image_url && (
+                <img
+                  src={selectedAnnouncement.image_url}
+                  alt={selectedAnnouncement.title}
+                  className="mb-4 max-h-56 w-full rounded-2xl bg-slate-100 object-cover"
+                />
+              )}
+              <p className="flex items-center gap-1.5 text-xs font-medium text-gray-500">
+                <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                Posted {new Date(selectedAnnouncement.created_at).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", year: "numeric", month: "long", day: "numeric" })}
+              </p>
+              <h2 id="announcement-detail-title" className="mt-1 text-xl font-extrabold text-gray-900">{selectedAnnouncement.title}</h2>
+              {(selectedAnnouncement.event_start_at || selectedAnnouncement.venue) && (
+                <div className="mt-3 space-y-1.5 rounded-2xl bg-blue-50 p-3.5 text-xs font-medium text-blue-950">
+                  {selectedAnnouncement.event_start_at && (
+                    <p><strong>When:</strong> {new Date(selectedAnnouncement.event_start_at).toLocaleString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short" })} (PH time)</p>
+                  )}
+                  {selectedAnnouncement.venue && <p><strong>Where:</strong> {selectedAnnouncement.venue}</p>}
+                </div>
+              )}
+              <p className="mt-3 whitespace-pre-line break-words text-sm leading-relaxed text-gray-700">{selectedAnnouncement.description}</p>
+            </div>
+            <div className="shrink-0 border-t bg-white px-4 py-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] sm:px-5">
+              <button type="button" onClick={() => setSelectedAnnouncement(null)} className="w-full rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-blue-700">
+                Close
+              </button>
+            </div>
+          </section>
+        </div>}
         <div className="mt-4 space-y-3 border-t pt-4">
           <div className="flex items-center justify-between"><h3 className="text-base font-bold text-slate-900">Verified Community News Archive</h3><span className="text-xs text-slate-500">{verifiedNews.length} reports</span></div>
           <p className="text-xs text-slate-600">Reports from government sources referring to Barangay Tandang Sora, Butuan City. Past reports are not current advisories or new barangay announcements.</p>

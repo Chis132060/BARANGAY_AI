@@ -19,3 +19,24 @@ export function requestedDocumentForm(text: string): DocumentFormId | null {
   const matches = (Object.keys(DOCUMENT_FORMS) as DocumentFormId[]).filter((key) => DOCUMENT_FORMS[key].pattern.test(text));
   return matches.length === 1 ? matches[0] : null;
 }
+
+const CATALOG_REQUEST_INTENT =
+  /\b(?:request|apply|application|kumuha|mag-?apply|kuhaon|pangayo|need|get|obtain|paano|unsaon|i want)\b/i;
+
+/** Dynamically match any document in the live `document_types` catalog when a resident asks to request/apply for it. */
+export function matchDynamicCatalogService(
+  text: string,
+  catalog: ReadonlyArray<{ id: string; name: string }>
+): { id: string; name: string } | null {
+  if (typeof text !== "string" || !CATALOG_REQUEST_INTENT.test(text) || !catalog.length) return null;
+  const clean = text.normalize("NFKC").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const matches = catalog.filter((item) => {
+    const baseName = item.name.replace(/\([^)]*\)/g, "").trim().toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+    const fullName = item.name.trim().toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+    if (!baseName) return false;
+    if (clean.includes(fullName) || clean.includes(baseName)) return true;
+    const words = baseName.split(" ").filter((w) => w.length >= 3 && !["for", "and", "the", "with", "certificate", "barangay"].includes(w));
+    return words.length > 0 && words.every((w) => clean.includes(w));
+  });
+  return matches.length === 1 ? matches[0] : null;
+}

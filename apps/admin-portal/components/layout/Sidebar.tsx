@@ -3,7 +3,7 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "../auth-provider";
 import { navigationConfig } from "../../lib/navigation";
@@ -14,6 +14,24 @@ export function Sidebar() {
   const { role, permissions, hasPermission } = useAuth();
   const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({});
   const [queueCounts, setQueueCounts] = useState<Record<string, number>>({});
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    const toggle = () => setMobileOpen((prev) => !prev);
+    const closeOnEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("admin:toggle-sidebar", toggle);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      window.removeEventListener("admin:toggle-sidebar", toggle);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, []);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
 
   useEffect(() => {
     const supabase = createClient();
@@ -69,15 +87,38 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="w-[248px] shrink-0 border-r border-slate-200 bg-white flex flex-col h-full z-40 transition-all select-none">
-      {/* Brand Header */}
-      <div className="flex items-center gap-3 px-5 h-[76px] border-b border-slate-200 shrink-0">
-        <img src="/logo.png" alt="Barangay Tandang Sora seal" className="h-11 w-11 rounded-full object-contain shrink-0" />
-        <div className="flex flex-col">
-          <span className="font-bold text-[13px] tracking-tight text-slate-900 leading-tight">Tandang Sora</span>
-          <span className="text-[10px] font-bold text-blue-700 tracking-wider uppercase mt-1">Admin Portal</span>
+    <>
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-slate-950/40 backdrop-blur-[1px] md:hidden"
+          onClick={() => setMobileOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        className={cn(
+          "w-[248px] shrink-0 border-r border-slate-200 bg-white flex-col h-full z-50 transition-all select-none",
+          mobileOpen ? "fixed inset-y-0 left-0 flex shadow-2xl md:static md:shadow-none" : "hidden md:flex"
+        )}
+      >
+        {/* Brand Header */}
+        <div className="flex items-center justify-between gap-3 px-5 h-[76px] border-b border-slate-200 shrink-0">
+          <div className="flex items-center gap-3">
+            <img src="/logo.png" alt="Barangay Tandang Sora seal" className="h-11 w-11 rounded-full object-contain shrink-0" />
+            <div className="flex flex-col">
+              <span className="font-bold text-[13px] tracking-tight text-slate-900 leading-tight">Tandang Sora</span>
+              <span className="text-[10px] font-bold text-blue-700 tracking-wider uppercase mt-1">Admin Portal</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close navigation menu"
+            className="md:hidden p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
-      </div>
 
       {/* Navigation Tree */}
       <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-1.5 sidebar-scroll">
@@ -202,5 +243,6 @@ export function Sidebar() {
 
 
     </aside>
+    </>
   );
 }

@@ -73,7 +73,7 @@ export function PrecinctTable({ precincts, onUpdate, onDelete }: Props) {
       </AdminTable>
 
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div role="dialog" aria-modal="true" aria-label="Edit Precinct" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <form onSubmit={save} className="w-full max-w-md space-y-4 rounded-2xl border bg-card p-6 shadow-2xl">
             <h2 className="text-lg font-bold">Edit Precinct</h2>
             {error && <p className="rounded-lg bg-red-50 p-3 text-xs text-red-700">{error}</p>}

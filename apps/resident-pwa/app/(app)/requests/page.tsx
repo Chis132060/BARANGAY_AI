@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
-  ClipboardList, Clock, RefreshCw, FileText, CheckCircle2,
-  AlertCircle, DollarSign, ArrowRight, QrCode, X, Loader2, Eye
+  ClipboardList, Clock, RefreshCw, FileText, CheckCircle2, Check,
+  AlertCircle, DollarSign, ArrowRight, QrCode, X, Loader2, Copy, Calendar
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import QRScanner from "@/components/payments/QRScanner";
@@ -49,6 +49,86 @@ function getRequestNextStep(status: string): string {
   return "Check your latest status and ask the barangay office if you need help.";
 }
 
+type StepState = "completed" | "active" | "upcoming" | "rejected";
+
+function RequestProgressStepper({ status }: { status: string }) {
+  const s = status.toLowerCase();
+  const isRejected = s === "rejected";
+  const isReleased = s === "released" || s === "completed";
+  const isReady = s.includes("ready") || s.includes("pickup");
+  const isApproved = s === "approved";
+  const isReview = s.includes("review") || s.includes("process");
+
+  const finalLabel = isReleased ? "Released" : isReady ? "Ready for\nPickup" : "Ready /\nRelease";
+
+  let states: StepState[];
+  if (isRejected) {
+    states = ["completed", "rejected", "upcoming", "upcoming"];
+  } else if (isReleased) {
+    states = ["completed", "completed", "completed", "completed"];
+  } else if (isReady || isApproved) {
+    states = ["completed", "completed", "completed", "active"];
+  } else if (isReview) {
+    states = ["completed", "completed", "active", "upcoming"];
+  } else {
+    states = ["completed", "active", "upcoming", "upcoming"];
+  }
+
+  const steps = [
+    { label: "Request\nsubmitted", state: states[0] },
+    { label: isRejected ? "Request\ndeclined" : "Under\nreview", state: states[1] },
+    { label: "Approved", state: states[2] },
+    { label: finalLabel, state: states[3] },
+  ];
+
+  return (
+    <div aria-label={`Request progress: ${status}`} className="w-full py-1">
+      <div className="grid grid-cols-4 items-start">
+        {steps.map((step, idx) => {
+          const leftDone = idx > 0 && steps[idx - 1].state === "completed";
+          const rightDone = idx < steps.length - 1 && step.state === "completed";
+          return (
+            <div key={step.label} className="flex min-w-0 flex-col items-center">
+              <div className="flex w-full items-center">
+                <div className={`h-[2px] flex-1 ${idx === 0 ? "bg-transparent" : leftDone ? "bg-emerald-600/60" : "bg-slate-200"}`} />
+                <div
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors ${
+                    step.state === "completed"
+                      ? "bg-[#5D9C63] text-white"
+                      : step.state === "active"
+                      ? "bg-[#E2BD42] text-amber-950 ring-2 ring-amber-200"
+                      : step.state === "rejected"
+                      ? "bg-red-500 text-white"
+                      : "bg-slate-200 text-slate-400"
+                  }`}
+                >
+                  {step.state === "completed" ? (
+                    <Check className="h-3.5 w-3.5 stroke-[3]" aria-hidden="true" />
+                  ) : step.state === "rejected" ? (
+                    <X className="h-3.5 w-3.5 stroke-[3]" aria-hidden="true" />
+                  ) : null}
+                </div>
+                <div className={`h-[2px] flex-1 ${idx === steps.length - 1 ? "bg-transparent" : rightDone ? "bg-emerald-600/60" : "bg-slate-200"}`} />
+              </div>
+              <span
+                className={`mt-1.5 whitespace-pre-line text-center text-[10px] leading-tight break-words px-0.5 ${
+                  step.state === "completed" || step.state === "active"
+                    ? "font-semibold text-slate-700"
+                    : step.state === "rejected"
+                    ? "font-semibold text-red-700"
+                    : "text-slate-400"
+                }`}
+              >
+                {step.label}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export default function RequestsPage() {
   const [requests, setRequests] = useState<DocRequest[]>([]);
   const [activeTab, setActiveTab] = useState("All");
@@ -73,6 +153,7 @@ export default function RequestsPage() {
   // Payment UI State
   const [payingRequest, setPayingRequest] = useState<DocRequest | null>(null);
   const [viewingRequest, setViewingRequest] = useState<DocRequest | null>(null);
+  const [copiedRef, setCopiedRef] = useState(false);
   const [scannedQR, setScannedQR] = useState<string | null>(null);
   const [referenceInput, setReferenceInput] = useState("");
   const [submittingPayment, setSubmittingPayment] = useState(false);
@@ -167,10 +248,14 @@ export default function RequestsPage() {
   const filteredRequests = activeTab === "All"
     ? requests
     : requests.filter((r) => {
-        if (activeTab === "Ready for Pickup") {
-          return r.status.toLowerCase().includes("ready") || r.status.toLowerCase().includes("pickup");
+        const s = r.status.toLowerCase();
+        if (activeTab === "In Progress") {
+          return s === "pending" || s.includes("review") || s.includes("process") || s === "approved";
         }
-        return r.status.toLowerCase().includes(activeTab.toLowerCase());
+        if (activeTab === "Ready / Done") {
+          return s.includes("ready") || s.includes("pickup") || s === "released" || s === "completed" || s === "rejected";
+        }
+        return true;
       });
 
   const getStatusBadge = (status: string) => {
@@ -193,50 +278,48 @@ export default function RequestsPage() {
   return (
     <div className="resident-screen relative space-y-4 px-3 py-4 pb-7 min-[375px]:px-4">
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
           <h1 className="text-xl font-extrabold text-gray-900">My Document Requests</h1>
-          <p className="text-sm text-gray-500">Follow your application and see what to do next</p>
+          <p className="text-xs text-gray-500 mt-0.5">Track your applications and see what to do next</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
+            type="button"
             onClick={loadRequests}
-            title="Refresh List"
-            className="p-2 rounded-full hover:bg-gray-100 text-gray-500 transition-colors"
+            aria-label="Refresh request list"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin text-blue-600" : ""}`} />
           </button>
-          {/* Connectivity only: online does not guarantee realtime subscription health. */}
-          <div role="status" className={`flex items-center gap-1 px-2 py-1 rounded-full text-[10px] font-bold ${historyConnection === "synced" ? "bg-green-50 text-green-700" : "bg-amber-50 text-amber-800"}`}>
-            <span className="relative flex h-2 w-2">
-              <span className={`relative inline-flex rounded-full h-2 w-2 ${historyConnection === "synced" ? "bg-green-500" : "bg-amber-500"}`}></span>
-              
-            </span>
-            {historyConnection === "synced" ? "History synced" : historyConnection === "checking" ? "Checking server" : isOnline ? "Server unavailable" : "Connection unverified"}
-          </div>
           <Link
             href="/chat"
-            className="flex items-center gap-1 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition-all shadow-sm"
+            className="flex h-10 items-center gap-1.5 rounded-xl bg-blue-600 px-3 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-blue-700"
           >
             <img src="/ate-sora.jpg" alt="" aria-hidden="true" className="h-5 w-5 shrink-0 rounded-full object-cover object-top ring-1 ring-white/70" />
-            Ask Ate Sora
+            <span>Ask Ate Sora</span>
           </Link>
         </div>
       </div>
 
-      {cachedAt && <p className="text-xs text-amber-800">Last request history refresh: {new Date(cachedAt).toLocaleString()}. Verify status online before pickup or payment.</p>}
+      {historyConnection !== "synced" && cachedAt && (
+        <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+          Offline or delayed sync (last updated {new Date(cachedAt).toLocaleString()}). Verify status when online before visiting.
+        </p>
+      )}
       {requestError && <p role="alert" className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">{requestError}</p>}
 
-      {/* Filter tabs */}
-      <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-        {["All", "Pending", "Ready for Pickup", "Approved", "Released"].map((tab) => (
+      {/* Simplified 3-Tab Filter */}
+      <div className="grid grid-cols-3 gap-1 rounded-2xl bg-slate-100 p-1">
+        {["All", "In Progress", "Ready / Done"].map((tab) => (
           <button
             key={tab}
+            type="button"
             onClick={() => setActiveTab(tab)}
-            className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold transition-all ${
+            className={`min-h-10 rounded-xl px-2 py-2 text-xs font-bold transition-all ${
               activeTab === tab
-                ? "bg-blue-600 text-white shadow-xs"
-                : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                ? "bg-white text-blue-700 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             {tab}
@@ -297,100 +380,64 @@ export default function RequestsPage() {
                 }`}
               >
                 {/* Title and Status Header */}
-                <div className="flex min-w-0 flex-col gap-2 min-[360px]:flex-row min-[360px]:items-start min-[360px]:justify-between">
+                <div className="flex min-w-0 items-start justify-between gap-2">
                   <div className="flex min-w-0 items-start gap-2.5">
-                    <div className={`p-2 rounded-xl ${isReadyForPickup ? "bg-emerald-100 text-emerald-700" : "bg-blue-50 text-blue-600"}`}>
+                    <div className={`p-2 rounded-xl shrink-0 ${isReadyForPickup ? "bg-emerald-100 text-emerald-700" : "bg-blue-50 text-blue-600"}`}>
                       <FileText className="h-4 w-4" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <span className="block break-words text-sm font-extrabold leading-snug text-gray-900">
                         {req.document_type?.name || "Barangay Document"}
                       </span>
-                      <p className="mt-1 break-all font-mono text-[10px] leading-relaxed text-blue-700" aria-label="Request reference">Ref: {formatRequestReference(req.id)}</p>
-                      {req.session_id && (
-                        <span className="text-[10px] text-gray-400 font-mono">
-                          Batch: {req.session_id.slice(0, 10)}
-                        </span>
-                      )}
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        Applied {new Date(req.requested_date).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric" })}
+                      </p>
+                      <p className="sr-only break-all font-mono" aria-label="Request reference">{formatRequestReference(req.id)}</p>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center justify-between gap-2 min-[360px]:justify-end">
-                    <span className={`max-w-full break-words rounded-full px-2.5 py-1 text-[10px] uppercase tracking-wider ${getStatusBadge(req.status)}`}>
-                      {req.status}
-                    </span>
-                    <button
-                      onClick={() => setViewingRequest(req)}
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-600 transition-colors hover:bg-gray-200"
-                      title="View Details" aria-label="View request details"
-                    >
-                      <Eye className="h-4 w-4" />
-                    </button>
-                  </div>
+                  <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] uppercase tracking-wider ${getStatusBadge(req.status)}`}>
+                    {req.status}
+                  </span>
                 </div>
+
+                <RequestProgressStepper status={req.status} />
 
                 <p className="rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-700">
                   {getRequestNextStep(req.status)}
                 </p>
 
-                {/* Pickup Ready Alert Banner (Compact) */}
-                {isReadyForPickup && (
-                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-1.5 text-xs text-emerald-950 animate-in fade-in">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5 font-bold text-emerald-800">
-                        <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                        <span>Ready for Pick Up!</span>
-                      </div>
-                      <button onClick={() => setViewingRequest(req)} className="text-[10px] text-emerald-700 underline font-bold">
-                        View Details
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Fee and Payment Info */}
-                <div className="flex min-w-0 flex-col gap-2 rounded-xl bg-gray-50/80 p-3 text-xs min-[390px]:flex-row min-[390px]:items-start min-[390px]:justify-between">
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-gray-600">
-                    <DollarSign className="h-3.5 w-3.5 text-gray-400" />
-                    <span className="text-[11px]">Payment:</span>
-                    <span className={`font-bold text-[11px] ${isFree ? "text-emerald-700" : "text-blue-700"}`}>
+                {/* Fee & Clear Action Row */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center gap-1.5 text-xs text-slate-600">
+                    <DollarSign className="h-3.5 w-3.5 text-slate-400" />
+                    <span className={`font-bold ${isFree ? "text-emerald-700" : "text-blue-700"}`}>
                       {isFree ? "FREE (₱0.00)" : hasConfirmedFee ? `₱${fee.toFixed(2)}` : "To be confirmed"}
                     </span>
-                  </div>
-                  
-                  <div className="flex items-center gap-2">
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
-                      req.payment_status === "Paid"
-                        ? "bg-emerald-100 text-emerald-800"
-                        : req.payment_status === "Pending"
-                        ? "bg-blue-100 text-blue-800"
-                        : req.payment_status === "Free" || isFree
-                        ? "bg-emerald-50 text-emerald-700"
-                        : "bg-amber-100 text-amber-800"
-                    }`}>
-                      {isFree ? "Free — no payment required" : req.payment_status || (hasConfirmedFee ? "Unpaid" : "Not confirmed")}
+                    <span className="text-[11px] text-slate-400">·</span>
+                    <span className="text-[11px] font-semibold text-slate-700">
+                      {isFree ? "Free" : req.payment_status || (hasConfirmedFee ? "Unpaid" : "Not confirmed")}
                     </span>
+                  </div>
+                  <div className="flex items-center gap-2">
                     {canPay && (
-                      <button 
+                      <button
+                        type="button"
                         onClick={() => setPayingRequest(req)}
-                        className="flex min-h-11 items-center gap-1 rounded-xl bg-gray-900 px-3 py-2 text-xs font-bold text-white hover:bg-gray-800"
+                        className="inline-flex min-h-10 items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-50"
                       >
-                        <QrCode className="h-3 w-3" /> Pay GCash
+                        <QrCode className="h-3.5 w-3.5" /> Pay GCash
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => setViewingRequest(req)}
+                      aria-label="View request details"
+                      className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-blue-50 px-3.5 py-1.5 text-xs font-bold text-blue-700 transition-colors hover:bg-blue-100"
+                    >
+                      <span>View Details</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
                   </div>
-                </div>
-
-                {/* Remarks / Purpose */}
-                {req.remarks && !isReadyForPickup && (
-                  <p className="text-[11px] text-gray-600 bg-gray-50/50 p-2 rounded-lg border border-gray-100 line-clamp-1">
-                    {req.remarks}
-                  </p>
-                )}
-
-                {/* Metadata Footer */}
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-gray-100 pt-2 font-mono text-[10px] text-gray-500">
-                  <span>Applied: {new Date(req.requested_date).toLocaleDateString()}</span>
-                  <span>ID: {req.id.slice(0, 8)}</span>
                 </div>
               </div>
             );
@@ -400,8 +447,8 @@ export default function RequestsPage() {
 
       {/* Payment Modal */}
       {payingRequest && (
-        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center">
-          <div className="mobile-sheet w-full max-w-sm rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
+        <div className="fixed inset-0 !mt-0 z-[60] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm sm:p-4">
+          <div className="mobile-sheet w-full max-w-sm rounded-3xl bg-white shadow-2xl">
             {!scannedQR ? (
               <QRScanner
                 onScan={handleScan}
@@ -457,62 +504,98 @@ export default function RequestsPage() {
 
       {/* View Details (Eye) Modal */}
       {viewingRequest && (
-        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center">
-          <div className="mobile-sheet w-full max-w-sm space-y-4 rounded-t-3xl bg-white px-4 py-5 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] shadow-2xl sm:rounded-3xl sm:p-5">
-            <div className="flex justify-between items-center border-b pb-3">
-              <div className="flex items-center gap-2">
-                <FileText className="h-5 w-5 text-blue-600" />
-                <h3 className="text-lg font-bold">Request Details</h3>
+        <div
+          className="fixed inset-0 !mt-0 z-[60] flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-[2px] sm:p-4"
+          role="presentation"
+          onClick={() => setViewingRequest(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="request-details-title"
+            onClick={(event) => event.stopPropagation()}
+            className="mobile-sheet w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl"
+          >
+            {/* Branded Modal Header */}
+            <div className="bg-gradient-to-r from-blue-600 to-indigo-600 px-5 py-4 text-white">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/25">
+                    <FileText className="h-5 w-5 text-white" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-blue-100">
+                      Request Details
+                    </p>
+                    <h3 id="request-details-title" className="truncate text-base font-extrabold leading-snug text-white">
+                      {viewingRequest.document_type?.name || "Barangay Document"}
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close request details"
+                  onClick={() => setViewingRequest(null)}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
-              <button onClick={() => setViewingRequest(null)} className="p-1 rounded-full hover:bg-gray-100 text-gray-400">
-                <X className="h-5 w-5" />
-              </button>
             </div>
-            
-            <div className="space-y-4 text-sm">
-              <div>
-                <p className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">Document</p>
-                <p className="font-semibold text-gray-900">{viewingRequest.document_type?.name || "Barangay Document"}</p>
+
+            <div className="space-y-4 px-5 py-4 text-sm">
+              {/* Progress Tracker */}
+              <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 px-3 py-3">
+                <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  Progress Tracker
+                </p>
+                <RequestProgressStepper status={viewingRequest.status} />
               </div>
-              <div className="rounded-xl border border-blue-100 bg-blue-50 p-3">
-                <p className="text-[10px] uppercase font-bold text-blue-800">Automatic request reference</p>
-                <p className="mt-1 break-all font-mono text-xs text-blue-900">{formatRequestReference(viewingRequest.id)}</p>
-                <button type="button" className="mt-2 min-h-11 rounded-lg bg-white px-3 py-2 text-xs font-semibold text-blue-800" onClick={() => navigator.clipboard?.writeText(formatRequestReference(viewingRequest.id))}>Copy reference</button>
-                <p className="mt-1 text-[10px] text-blue-800">This is not a payment reference or official receipt.</p>
-              </div>
-              
-              <div className="flex justify-between">
-                <div>
-                  <p className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">Status</p>
-                  <span className={`inline-block mt-1 px-2.5 py-1 rounded-full text-[10px] uppercase tracking-wider font-bold ${getStatusBadge(viewingRequest.status)}`}>
+
+              {/* Status & Date Grid */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Status</p>
+                  <span className={`mt-1.5 inline-block rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ${getStatusBadge(viewingRequest.status)}`}>
                     {viewingRequest.status}
                   </span>
                 </div>
-                <div>
-                  <p className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">Date Requested</p>
-                  <p className="font-medium text-gray-800">{new Date(viewingRequest.requested_date).toLocaleDateString()}</p>
+                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Date Requested</p>
+                  <p className="mt-1.5 flex items-center gap-1.5 text-sm font-bold text-slate-900">
+                    <Calendar className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                    <span>
+                      {new Date(viewingRequest.requested_date).toLocaleDateString("en-PH", {
+                        timeZone: "Asia/Manila",
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                      })}
+                    </span>
+                  </p>
                 </div>
               </div>
 
               {(viewingRequest.status.toLowerCase().includes("ready") || viewingRequest.status.toLowerCase().includes("pickup") || viewingRequest.status.toLowerCase().includes("release")) && (
-                <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl">
-                  <p className="text-[10px] uppercase font-bold text-emerald-800 tracking-wider mb-1">Pickup Instructions</p>
-                  <p className="text-xs text-emerald-900">
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-3.5">
+                  <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-emerald-800">Pickup Instructions</p>
+                  <p className="text-xs leading-relaxed text-emerald-950">
                     {viewingRequest.pickup_instructions || "The barangay has not provided specific pickup instructions yet. Confirm with the office before visiting."}
                   </p>
                   {viewingRequest.pickup_date && (
-                    <p className="text-[10px] text-emerald-700 mt-2 font-bold">
-                      <Clock className="h-3 w-3 inline mr-1" />
-                      {new Date(viewingRequest.pickup_date).toLocaleDateString()} · Confirm office hours before visiting
+                    <p className="mt-2 flex items-center gap-1 text-[11px] font-bold text-emerald-800">
+                      <Clock className="h-3.5 w-3.5 shrink-0" />
+                      <span>{new Date(viewingRequest.pickup_date).toLocaleDateString()} · Confirm office hours before visiting</span>
                     </p>
                   )}
                 </div>
               )}
 
-              <div className="bg-gray-50 border p-3 rounded-xl space-y-2">
-                <div className="flex justify-between items-center border-b pb-2">
-                  <p className="text-xs font-bold text-gray-600">Payment Status</p>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md ${
+              {/* Payment & Fee Summary */}
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-2xs space-y-2.5">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <p className="text-xs font-semibold text-slate-600">Payment Status</p>
+                  <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                     viewingRequest.payment_status === "Paid" ? "bg-emerald-100 text-emerald-800" :
                     viewingRequest.payment_status === "Pending" ? "bg-blue-100 text-blue-800" :
                     viewingRequest.payment_status === "Free" || viewingRequest.fee_amount === 0 ? "bg-emerald-50 text-emerald-700" :
@@ -521,9 +604,9 @@ export default function RequestsPage() {
                     {viewingRequest.fee_amount === 0 || viewingRequest.payment_status === "Free" ? "Free — no payment required" : viewingRequest.payment_status || (typeof viewingRequest.fee_amount === "number" ? "Unpaid" : "Not confirmed")}
                   </span>
                 </div>
-                <div className="flex justify-between items-center">
-                  <p className="text-xs font-bold text-gray-600">Fee Amount</p>
-                  <p className="text-sm font-extrabold text-gray-900">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-slate-600">Fee Amount</p>
+                  <p className="text-base font-extrabold text-slate-900">
                     {viewingRequest.fee_amount === 0 ? "FREE" :
                       typeof viewingRequest.fee_amount === "number" && Number.isFinite(viewingRequest.fee_amount)
                         ? `₱${viewingRequest.fee_amount.toFixed(2)}`
@@ -533,17 +616,49 @@ export default function RequestsPage() {
               </div>
 
               {viewingRequest.remarks && (
-                <div>
-                  <p className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">Remarks / Purpose</p>
-                  <p className="text-xs text-gray-700 mt-1 bg-gray-50 p-2 rounded-lg border">{viewingRequest.remarks}</p>
+                <div className="rounded-2xl border border-slate-200/80 bg-slate-50 p-3">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Remarks / Purpose</p>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-700">{viewingRequest.remarks}</p>
                 </div>
               )}
+
+              {/* Automatic Request Reference */}
+              <div className="rounded-2xl border border-blue-200/80 bg-blue-50/80 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="min-w-0 text-[10px] font-extrabold uppercase tracking-wider text-blue-800">
+                    Automatic request reference
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(formatRequestReference(viewingRequest.id));
+                      setCopiedRef(true);
+                      window.setTimeout(() => setCopiedRef(false), 2000);
+                    }}
+                    className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold shadow-2xs transition-colors ${
+                      copiedRef
+                        ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                        : "border-blue-200 bg-white text-blue-700 hover:bg-blue-50"
+                    }`}
+                  >
+                    {copiedRef ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedRef ? "Copied!" : "Copy reference"}</span>
+                  </button>
+                </div>
+                <p className="mt-2 break-all rounded-lg bg-white/80 px-2.5 py-2 font-mono text-xs font-semibold text-blue-950 ring-1 ring-blue-100">
+                  {formatRequestReference(viewingRequest.id)}
+                </p>
+                <p className="mt-2 text-[11px] leading-snug text-blue-800/90">
+                  This is not a payment reference or official receipt.
+                </p>
+              </div>
             </div>
 
-            <div className="pt-2">
+            <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-3.5 pb-[calc(1rem+env(safe-area-inset-bottom,0px))]">
               <button
+                type="button"
                 onClick={() => setViewingRequest(null)}
-                className="w-full py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-800 rounded-xl text-sm font-bold transition-colors"
+                className="w-full rounded-xl bg-blue-600 py-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-700"
               >
                 Close Details
               </button>
