@@ -7,8 +7,8 @@ export const metadata = {
 
 export default function ChatPage() {
   return (
-    <main className="flex h-full min-h-0 w-full flex-col">
+    <div className="flex h-full min-h-0 w-full flex-col">
       <ChatInterface />
-    </main>
+    </div>
   );
 }

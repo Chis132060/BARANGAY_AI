@@ -25,16 +25,54 @@ class HybridRetriever:
             # Embed query in the active vector space
             response = embedding_manager.embed_for_space([query], provider.space_id)
             query_embedding = response.embeddings[0]
-            
+
+            rows: List[Dict[str, Any]] = []
             rpc_name = f"match_knowledge_embeddings_{provider.name}"
-            db_response = self.supabase.rpc(
-                rpc_name,
-                {"query_embedding": query_embedding, "match_threshold": threshold, "match_count": limit}
-            ).execute()
-            
-            return db_response.data or []
+            try:
+                db_response = self.supabase.rpc(
+                    rpc_name,
+                    {"query_embedding": query_embedding, "match_threshold": threshold, "match_count": limit}
+                ).execute()
+                rows = db_response.data or []
+            except Exception as rpc_err:
+                logger.warning(f"Primary vector RPC {rpc_name} unavailable, falling back: {rpc_err}")
+
+            if not rows and len(query_embedding) == 3072:
+                legacy_res = self.supabase.rpc(
+                    "match_knowledge_chunks",
+                    {"query_embedding": query_embedding, "match_threshold": threshold, "match_count": limit}
+                ).execute()
+                rows = self._filter_public_active_chunks(legacy_res.data or [])
+
+            return rows
         except Exception as e:
             logger.error(f"Vector search failed: {e}")
+            return []
+
+    def _filter_public_active_chunks(self, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Fail closed when legacy RPCs omit publication/audience filters."""
+        if not rows:
+            return []
+        if all(r.get("publication_status") == "approved" and r.get("audience") == "public" for r in rows):
+            return rows
+        doc_ids = list({str(r["doc_id"]) for r in rows if r.get("doc_id")})
+        if not doc_ids:
+            return []
+        try:
+            docs_res = (
+                self.supabase.table("knowledge_docs")
+                .select("id,audience,status")
+                .in_("id", doc_ids)
+                .execute()
+            )
+            allowed = {
+                str(d["id"])
+                for d in (docs_res.data or [])
+                if d.get("audience") == "public" and d.get("status") == "active"
+            }
+            return [r for r in rows if str(r.get("doc_id")) in allowed]
+        except Exception as e:
+            logger.warning(f"Could not verify knowledge_docs visibility, failing closed: {e}")
             return []
 
     async def _keyword_search(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
@@ -46,7 +84,7 @@ class HybridRetriever:
         """
         try:
             db_response = self.supabase.rpc("keyword_search_chunks", {"search_term": query, "match_count": limit}).execute()
-            return db_response.data or []
+            return self._filter_public_active_chunks(db_response.data or [])
         except Exception as e:
             # It's highly likely the RPC doesn't exist yet, catch and ignore
             logger.debug(f"Keyword search RPC not found or failed, skipping: {e}")

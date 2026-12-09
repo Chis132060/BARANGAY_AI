@@ -361,11 +361,11 @@ export function BoardersClient({ initialBoarders }: Props) {
                         <option value="">— Select ID —</option>
                         <option>PhilSys / National ID</option>
                         <option>Passport</option>
-                        <option>Driver's License</option>
+                        <option>Driver&apos;s License</option>
                         <option>SSS</option>
                         <option>GSIS</option>
                         <option>UMID</option>
-                        <option>Voter's ID</option>
+                        <option>Voter&apos;s ID</option>
                         <option>School ID</option>
                         <option>Other</option>
                       </select>

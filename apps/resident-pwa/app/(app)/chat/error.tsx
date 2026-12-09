@@ -15,7 +15,7 @@ export default function ChatError({ error, reset }: {
   }, [error.digest]);
 
   return (
-    <main className="flex h-full min-h-0 flex-col items-center justify-center gap-4 bg-white p-6 text-center">
+    <div className="flex h-full min-h-0 flex-col items-center justify-center gap-4 bg-white p-6 text-center">
       <AlertCircle className="h-9 w-9 text-amber-600" aria-hidden="true" />
       <h1 className="text-lg font-bold text-slate-900">Ate Sora could not display the conversation</h1>
       <p role="alert" className="max-w-sm text-sm text-slate-600">
@@ -30,6 +30,6 @@ export default function ChatError({ error, reset }: {
         className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-blue-300 px-5 py-3 text-sm font-semibold text-blue-800">
         <FileText className="h-4 w-4" aria-hidden="true" /> Open document request form
       </Link>
-    </main>
+    </div>
   );
 }

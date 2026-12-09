@@ -82,12 +82,14 @@ export function VerificationQueueClient({ initialResidents, error: initialError 
     };
   }, []);
 
-  const filtered = residents.filter((r) => {
-    if (r.verification_status !== "Pending") return false;
-    if (!search) return true;
-    const fullName = `${r.first_name} ${r.last_name}`.toLowerCase();
-    return fullName.includes(search.toLowerCase());
-  });
+  const filtered = residents
+    .filter((r) => {
+      if (r.verification_status !== "Pending") return false;
+      if (!search) return true;
+      const fullName = `${r.first_name} ${r.last_name}`.toLowerCase();
+      return fullName.includes(search.toLowerCase());
+    })
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
   const pendingCount = residents.filter((r) => r.verification_status === "Pending").length;
   // The API returns pending-only registrations, not a historical review log.

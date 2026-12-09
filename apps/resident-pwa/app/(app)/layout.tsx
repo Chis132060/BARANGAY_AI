@@ -19,7 +19,6 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [isLoggedIn, setIsLoggedIn] = useState<boolean | null>(null);
   const pathname = usePathname();
   const isChat = pathname === "/chat";
-  const hideMainScrollbar = pathname === "/announcements" || isChat || pathname === "/profile" || pathname === "/requests" || pathname.startsWith("/requests/");
 
   useEffect(() => {
     const applyTextPreference = () => {
@@ -42,19 +41,19 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     const supabase = createClient();
     let active = true;
     // getSession reads cached auth context so the offline app shell stays available.
-    void supabase.auth.getSession().then(({data:{session}}: {data:{session:{user:{id:string}}|null}})=>{
-      if(active)setIsLoggedIn(!!session?.user);
+    void supabase.auth.getSession().then(({ data: { session } }: { data: { session: { user: { id: string } } | null } }) => {
+      if (active) setIsLoggedIn(!!session?.user);
     });
-    if(navigator.onLine){
-      void supabase.auth.getUser().then(({data:{user}}: {data:{user:{id:string}|null}})=>{
-        if(active)setIsLoggedIn(!!user);
-      }).catch(()=>{});
+    if (navigator.onLine) {
+      void supabase.auth.getUser().then(({ data: { user } }: { data: { user: { id: string } | null } }) => {
+        if (active) setIsLoggedIn(!!user);
+      }).catch(() => { });
     }
     let previousUserId: string | null = null;
-    void supabase.auth.getSession().then(({data:{session}}: {data:{session:{user:{id:string}}|null}})=>{
+    void supabase.auth.getSession().then(({ data: { session } }: { data: { session: { user: { id: string } } | null } }) => {
       previousUserId = session?.user?.id ?? null;
     });
-    const {data:{subscription}}=supabase.auth.onAuthStateChange((event:string,session:{user:{id:string}}|null)=>{
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event: string, session: { user: { id: string } } | null) => {
       const nextUserId = session?.user?.id ?? null;
       // Avoid leaving resident request summaries readable after logout/account switch.
       // Pending outbox entries are separately user-scoped and deliberately retained.
@@ -64,9 +63,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         );
       }
       previousUserId = nextUserId;
-      if(active)setIsLoggedIn(!!session?.user);
+      if (active) setIsLoggedIn(!!session?.user);
     });
-    return ()=>{active=false;subscription.unsubscribe();};
+    return () => { active = false; subscription.unsubscribe(); };
   }, []);
 
   // Guest chat and the pending-auth view need the same bounded viewport as
@@ -74,27 +73,26 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   // definite height, making the composer float above empty space on phones.
   if (isLoggedIn === null || !isLoggedIn) {
     return (
-      <div className={`relative mx-auto flex w-full max-w-md flex-col bg-white ${
-        isChat ? "h-[100dvh] min-h-0 overflow-hidden" : "min-h-[100dvh]"
-      } ${isLoggedIn === null ? "shadow-xl" : ""}`}>
-        {isChat ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
-        ) : children}
+      <div className={`relative mx-auto flex w-full max-w-md flex-col bg-white ${isChat ? "h-[100dvh] min-h-0 overflow-hidden" : "min-h-[100dvh]"
+        } ${isLoggedIn === null ? "shadow-xl" : ""}`}>
+        <main className={isChat ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex-1"}>
+          {children}
+        </main>
       </div>
     );
   }
 
   return (
-    <div className={`relative mx-auto flex h-[100dvh] min-h-0 w-full max-w-md flex-col overflow-hidden bg-white shadow-xl`}>
+    <div className={`relative mx-auto flex h-[100dvh] min-h-0 w-full max-w-md flex-col overflow-hidden bg-slate-50 shadow-xl`}>
       <TopBar />
       <ConnectionBanner />
       <OfflineSyncRunner />
       <main
-        className={`resident-screen min-h-0 min-w-0 flex-1 ${isChat ? "flex flex-col overflow-hidden" : "overflow-x-hidden overflow-y-auto overscroll-contain"} ${hideMainScrollbar ? "no-scrollbar" : ""}`}
+        className={`resident-screen min-h-0 min-w-0 flex-1 ${isChat ? "flex flex-col overflow-hidden" : "overflow-x-hidden overflow-y-auto overscroll-contain"} no-scrollbar`}
       >
         {children}
       </main>
-      <BottomNav />
+      <BottomNav overlay={!isChat} />
       <ResidentOnboardingDialog />
     </div>
   );

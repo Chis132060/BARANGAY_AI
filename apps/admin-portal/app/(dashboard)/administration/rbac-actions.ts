@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -34,6 +35,7 @@ export interface RoleWithPermissions extends RoleRecord {
 }
 
 export interface SystemUser {
+  avatar_url?: string | null;
   id: string;
   name: string;
   email: string;
@@ -178,6 +180,8 @@ export async function upsertPermissions(roleId: string, permissions: Omit<Permis
 
 export async function fetchSystemUsers(): Promise<SystemUser[]> {
   const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !(await checkUserPermission(user.id, "administration", "canView"))) throw new Error("Unauthorized.");
   const { data, error } = await supabase
     .from("users")
     .select(`
@@ -192,8 +196,25 @@ export async function fetchSystemUsers(): Promise<SystemUser[]> {
     .order("name");
 
   if (error) throw new Error(error.message);
+  const linkedUserIds = new Set<string>((data || []).map((row: any) => row.id));
+  const avatarByUserId = new Map<string, string>();
+  try {
+    const admin = createAdminClient();
+    const ids = Array.from(linkedUserIds);
+    for (let offset = 0; offset < ids.length; offset += 10) {
+      await Promise.all(ids.slice(offset, offset + 10).map(async (id) => {
+        try {
+          const { data, error } = await admin.auth.admin.getUserById(id);
+          if (error) { console.warn("Avatar lookup failed:", error.message); return; }
+          const avatar = data?.user?.user_metadata?.avatar_url;
+          if (typeof avatar === "string" && avatar.startsWith("https://")) avatarByUserId.set(id, avatar);
+        } catch { console.warn("Avatar lookup failed"); }
+      }));
+    }
+  } catch { console.warn("Avatar client unavailable"); }
   return (data || []).map((row: any) => ({
     ...row,
+    avatar_url: avatarByUserId.get(row.id) ?? null,
     role: Array.isArray(row.role) ? row.role[0] ?? undefined : row.role,
   })) as SystemUser[];
 }
@@ -242,6 +263,45 @@ export async function deleteSystemUser(id: string): Promise<void> {
   const { error } = await supabase.from("users").delete().eq("id", id);
   if (error) throw new Error(error.message);
   await writeAuditLog("DELETE", "administration", `Deleted user ${id}`);
+}
+
+export async function resetUserPassword(targetUserId: string, newPassword: string): Promise<void> {
+  const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !(await checkUserPermission(user.id, "administration", "canEdit"))) {
+    throw new Error("Unauthorized.");
+  }
+
+  const trimmedId = targetUserId?.trim();
+  if (!trimmedId) {
+    throw new Error("Target user is required.");
+  }
+
+  if (typeof newPassword !== "string" || newPassword.trim().length < 8 || newPassword.length > 128) {
+    throw new Error("Password must be between 8 and 128 characters.");
+  }
+
+  const { data: targetRow, error: targetError } = await supabase
+    .from("users")
+    .select("id")
+    .eq("id", trimmedId)
+    .maybeSingle();
+
+  if (targetError || !targetRow) {
+    throw new Error("User account not found.");
+  }
+
+  const adminClient = createAdminClient();
+  const { error } = await adminClient.auth.admin.updateUserById(trimmedId, {
+    password: newPassword,
+    email_confirm: true,
+  });
+
+  if (error) {
+    throw new Error(error.message || "Unable to update user password.");
+  }
+
+  await writeAuditLog("RESET_PASSWORD", "administration", `Reset password for user ${trimmedId}`);
 }
 
 // ─── Permission Check (server-side) ─────────────────────────────────────────

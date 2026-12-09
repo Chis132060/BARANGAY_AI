@@ -35,6 +35,7 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
   const instanceId = useId();
   const supabase = useMemo(() => createClient(), []);
   const service = isDocumentFormId(formType) ? DOCUMENT_FORMS[formType] : null;
+  const targetDocumentTitle = service?.title || (formType === "catalog" && title.trim() ? title.trim() : null);
   const [catalog, setCatalog] = useState<CatalogDocument | null>(null);
   const [catalogError, setCatalogError] = useState("");
   const [catalogLoading, setCatalogLoading] = useState(true);
@@ -78,7 +79,7 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
   }, [supabase]);
 
   async function refreshCatalog() {
-    if (!service) {
+    if (!targetDocumentTitle) {
       setCatalogError("This document type is not available in Ate Sora.");
       setCatalogLoading(false);
       return;
@@ -89,7 +90,7 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
       const { data, error } = await supabase
         .from("document_types")
         .select("id,name,description,requirements_json")
-        .eq("name", service.title)
+        .eq("name", targetDocumentTitle)
         .limit(2);
 
       if (error) throw error;

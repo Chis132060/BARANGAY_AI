@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { checkUserPermission } from "../administration/rbac-actions";
 
 export interface DocumentRequestItem {
@@ -10,8 +11,12 @@ export interface DocumentRequestItem {
     first_name: string;
     middle_name?: string;
     last_name: string;
+    birth_date?: string;
+    gender?: string;
     civil_status?: string;
     contact_number?: string;
+    resident_code?: string;
+    id_photo_url?: string;
     user_id?: string;
     addresses?: {
       house_number?: string;
@@ -78,8 +83,12 @@ export async function fetchDocumentRequests(statusFilter = "All"): Promise<Docum
         first_name,
         middle_name,
         last_name,
+        birth_date,
+        gender,
         civil_status,
         contact_number,
+        resident_code,
+        id_photo_url,
         user_id,
         addresses (
           house_number,
@@ -114,6 +123,10 @@ export async function fetchDocumentRequests(statusFilter = "All"): Promise<Docum
   return (data || []) as any[] as DocumentRequestItem[];
 }
 
+function generateAutoReceiptReference(requestId: string): string {
+  return `OR-${new Date().getFullYear()}-${requestId.slice(0, 8).toUpperCase()}`;
+}
+
 export async function updateRequestStatus(
   requestId: string,
   status: string,
@@ -140,6 +153,7 @@ export async function updateRequestStatus(
     .select(`
       id,
       resident_id,
+      payment_reference,
       document_type:document_types(name),
       resident:residents(user_id, first_name, last_name)
     `)
@@ -169,7 +183,12 @@ export async function updateRequestStatus(
     if (paymentStatus === "Paid") updateFields.payment_received_at = new Date().toISOString();
   }
   if (paymentDueDate) updateFields.payment_due_date = paymentDueDate;
-  if (paymentReference) updateFields.payment_reference = paymentReference;
+  const resolvedRef =
+    paymentReference?.trim() ||
+    (status === "Ready for Pickup" || paymentStatus === "Paid"
+      ? (existingReq as any)?.payment_reference || generateAutoReceiptReference(requestId)
+      : "");
+  if (resolvedRef) updateFields.payment_reference = resolvedRef;
   if (paymentNotes) updateFields.payment_notes = paymentNotes;
   if (pickupInstructions) {
     updateFields.pickup_instructions = pickupInstructions;
@@ -327,17 +346,22 @@ export async function recordOfficePayment(
     throw new Error("Approval permission is required to record payments");
   }
   if (!["Paid", "Waived", "Unpaid"].includes(input.payment_status)) throw new Error("Invalid payment status");
-  const reference = input.reference?.trim() || "";
-  if (input.payment_status === "Paid" && !reference) throw new Error("Enter the official receipt (OR) number for this payment.");
-  if (reference.length > 100) throw new Error("Receipt number is too long.");
+  const suppliedRef = input.reference?.trim() || "";
+  if (suppliedRef.length > 100) throw new Error("Receipt number is too long.");
 
   const { data: existing, error: lookupError } = await supabase
     .from("document_requests")
-    .select("id, status, fee_amount, document_type:document_types(name), resident:residents(user_id)")
+    .select("id, status, fee_amount, payment_reference, document_type:document_types(name), resident:residents(user_id)")
     .eq("id", requestId)
     .single();
   if (lookupError || !existing) throw new Error(lookupError?.message || "Request not found");
   if ((existing as any).status === "Rejected") throw new Error("Payment cannot be recorded for a rejected request.");
+
+  const reference =
+    suppliedRef ||
+    (input.payment_status === "Paid"
+      ? (existing as any).payment_reference || generateAutoReceiptReference(requestId)
+      : "");
 
   const fields: Record<string, unknown> = {
     payment_status: input.payment_status,
@@ -374,4 +398,121 @@ export async function recordOfficePayment(
     details: { request_id: requestId, document: docName, payment_status: input.payment_status, reference: reference || null },
   });
   return { success: true };
+}
+
+function sanitizeStoragePath(rawPath: string, bucketPrefix?: string): string | null {
+  let path = rawPath.trim();
+  if (!path) return null;
+  if (bucketPrefix && path.startsWith(`${bucketPrefix}/`)) {
+    path = path.slice(bucketPrefix.length + 1);
+  }
+  if (!path || path.includes("..") || path.startsWith("/") || path.includes("\\")) {
+    return null;
+  }
+  return path;
+}
+
+async function signStorageObject(
+  storageClient: any,
+  bucket: string,
+  rawPath: string
+): Promise<string | null> {
+  let path = rawPath.trim();
+  if (/^https?:\/\//i.test(path)) {
+    try {
+      const legacyUrl = new URL(path);
+      const configuredUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+      if (!configuredUrl) return null;
+      const projectUrl = new URL(configuredUrl);
+      const bucketRegex = new RegExp(`^\\/storage\\/v1\\/object\\/(?:public|sign)\\/${bucket}\\/(.+)$`);
+      const match = legacyUrl.pathname.match(bucketRegex);
+      if (legacyUrl.origin !== projectUrl.origin || !match) return null;
+      path = decodeURIComponent(match[1]);
+    } catch {
+      return null;
+    }
+  }
+  const safePath = sanitizeStoragePath(path, bucket);
+  if (!safePath) return null;
+
+  const { data, error } = await storageClient.storage.from(bucket).createSignedUrl(safePath, 300);
+  if (error || !data?.signedUrl) return null;
+  return data.signedUrl;
+}
+
+/**
+ * Resolve a signed photo URL for a document request (prioritizes image attachments
+ * uploaded with the request, then falls back to the resident's registered ID photo).
+ */
+export async function resolveRequestResidentPhotoUrl(
+  requestId: string
+): Promise<{ signedUrl: string | null; sourceLabel: string }> {
+  const supabase = createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not authenticated");
+
+  const allowed = await checkUserPermission(user.id, "documents", "canView");
+  if (!allowed) throw new Error("Insufficient permissions: canView on documents required");
+
+  const { data: reqRow, error } = await supabase
+    .from("document_requests")
+    .select("id, form_data, resident:residents(id_photo_url)")
+    .eq("id", requestId)
+    .maybeSingle();
+
+  if (error || !reqRow) {
+    return { signedUrl: null, sourceLabel: "" };
+  }
+
+  let storageClient: any = supabase;
+  try {
+    storageClient = createAdminClient();
+  } catch {
+    storageClient = supabase;
+  }
+
+  const attachments = Array.isArray((reqRow as any).form_data?.attachments)
+    ? ((reqRow as any).form_data.attachments as Array<{
+        requirement?: string;
+        storage_path?: string;
+        mime_type?: string;
+      }>)
+    : [];
+
+  const isImageAttachment = (att: { storage_path?: string; mime_type?: string }) => {
+    const mime = (att.mime_type || "").toLowerCase();
+    const path = (att.storage_path || "").toLowerCase();
+    return mime.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/i.test(path);
+  };
+
+  const imageAttachments = attachments.filter((att) => att?.storage_path && isImageAttachment(att));
+  const preferredAttachment =
+    imageAttachments.find((att) => /photo|portrait|picture|1x1|2x2|selfie/i.test(att.requirement || "")) ||
+    imageAttachments[0];
+
+  if (preferredAttachment?.storage_path) {
+    const signedUrl = await signStorageObject(
+      storageClient,
+      "document-requirements",
+      preferredAttachment.storage_path
+    );
+    if (signedUrl) {
+      return { signedUrl, sourceLabel: "Uploaded request photo" };
+    }
+  }
+
+  const residentData = Array.isArray((reqRow as any).resident)
+    ? (reqRow as any).resident[0]
+    : (reqRow as any).resident;
+  const residentPhotoPath = residentData?.id_photo_url;
+  if (typeof residentPhotoPath === "string" && residentPhotoPath.trim()) {
+    const signedUrl = await signStorageObject(storageClient, "resident-ids", residentPhotoPath);
+    if (signedUrl) {
+      return { signedUrl, sourceLabel: "Registered resident ID photo" };
+    }
+  }
+
+  return { signedUrl: null, sourceLabel: "" };
 }

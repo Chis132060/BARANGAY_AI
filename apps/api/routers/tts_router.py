@@ -71,10 +71,16 @@ async def generate_tts(request: TTSRequest):
         try:
             parts = response.json()["candidates"][0]["content"]["parts"]
             audio = next(part["inlineData"] for part in parts if "inlineData" in part)
-            mime = audio.get("mimeType", "")
-            if not mime.startswith("audio/L16"):
+            mime = str(audio.get("mimeType", "")).lower()
+            if mime.startswith("audio/l16"):
+                audio_url = pcm_to_wav_data_url(audio["data"])
+            elif mime.startswith("audio/wav") or mime.startswith("audio/wave") or mime.startswith("audio/x-wav"):
+                wav_bytes = base64.b64decode(audio["data"], validate=True)
+                if len(wav_bytes) < 44 or not wav_bytes.startswith(b"RIFF") or wav_bytes[8:12] != b"WAVE":
+                    raise ValueError("Invalid Gemini WAV payload")
+                audio_url = f"data:audio/wav;base64,{base64.b64encode(wav_bytes).decode('ascii')}"
+            else:
                 raise ValueError("Unexpected Gemini audio encoding")
-            audio_url = pcm_to_wav_data_url(audio["data"])
         except (KeyError, IndexError, StopIteration, TypeError, ValueError, base64.binascii.Error) as exc:
             logger.warning("Gemini speech returned invalid audio: %s", type(exc).__name__)
             raise HTTPException(status_code=502, detail="Voice service returned invalid audio.") from exc

@@ -59,7 +59,8 @@ export async function fetchAnnouncements(): Promise<AnnouncementItem[]> {
       author:users (
         name
       )
-    `);
+    `)
+    .order("published_date", { ascending: false, nullsFirst: false });
 
   if (error) {
     console.error("Error fetching announcements:", error.message);
@@ -67,6 +68,27 @@ export async function fetchAnnouncements(): Promise<AnnouncementItem[]> {
   }
 
   return (data || []) as any[] as AnnouncementItem[];
+}
+
+export async function updateAnnouncementStatus(id: string, status: "Published" | "Archived") {
+  const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !(await checkUserPermission(user.id, "communication", "canEdit"))) {
+    throw new Error("Insufficient permissions to update announcement visibility");
+  }
+  const updates: Record<string, any> = { status };
+  if (status === "Published") {
+    updates.published_date = new Date().toISOString();
+  }
+  const { error } = await supabase.from("announcements").update(updates).eq("id", id);
+  if (error) throw new Error(error.message);
+  await supabase.from("audit_logs").insert({
+    user_id: user.id,
+    action: status === "Published" ? "PUBLISH_ANNOUNCEMENT" : "ARCHIVE_ANNOUNCEMENT",
+    module: "communication",
+    details: { announcement_id: id, status },
+  });
+  return { success: true };
 }
 
 export async function createAnnouncement(formData: {

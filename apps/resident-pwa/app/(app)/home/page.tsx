@@ -43,7 +43,7 @@ export default function HomePage() {
         // 2. Fetch latest published announcement posted by Admin
         const { data: annData } = await supabase
           .from("announcements")
-          .select("id, title, description, category, published_date")
+          .select("id, title, description, category, image_url, published_date")
           .eq("status", "Published")
           .order("published_date", { ascending: false })
           .limit(1);
@@ -52,7 +52,7 @@ export default function HomePage() {
           setLatestAnnouncement(annData[0]);
         } else {
           try {
-            const cached = await loadPublicSnapshot<Array<{id:string;title:string;description:string;category:string;created_at:string}>>("announcements");
+            const cached = await loadPublicSnapshot<Array<{id:string;title:string;description:string;category:string;image_url?:string|null;created_at:string}>>("announcements-v2");
             if (cached?.data.length) setLatestAnnouncement(cached.data[0]);
           } catch { /* browser storage may be unavailable */ }
         }
@@ -171,7 +171,17 @@ export default function HomePage() {
             Loading the latest advisory...
           </div>
         ) : latestAnnouncement ? (
-          <div className="bg-white rounded-2xl border border-blue-100 p-4 shadow-sm space-y-2.5">
+          <Link
+            href={`/announcements?tab=announcements&announcement=${latestAnnouncement.id}`}
+            className="block bg-white rounded-2xl border border-blue-100 p-4 shadow-sm space-y-2.5 relative overflow-hidden transition-colors hover:border-blue-300"
+          >
+            {latestAnnouncement.image_url && (
+              <img
+                src={latestAnnouncement.image_url}
+                alt={latestAnnouncement.title}
+                className="h-36 w-full rounded-xl bg-slate-100 object-cover"
+              />
+            )}
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase px-2.5 py-1 rounded-full bg-blue-100 text-blue-800">
                 {latestAnnouncement.category || "General"}
@@ -182,7 +192,10 @@ export default function HomePage() {
             </div>
             <h3 className="text-base font-bold text-slate-900 leading-snug">{latestAnnouncement.title}</h3>
             <p className="text-sm text-slate-600 line-clamp-2 leading-relaxed">{latestAnnouncement.description}</p>
-          </div>
+            <span className="inline-flex items-center gap-0.5 text-xs font-semibold text-blue-600">
+              Read notice <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          </Link>
         ) : (
           <div className="rounded-2xl border border-dashed border-slate-200 p-6 text-center bg-slate-50">
             <Megaphone className="h-8 w-8 text-slate-300 mx-auto mb-2" />

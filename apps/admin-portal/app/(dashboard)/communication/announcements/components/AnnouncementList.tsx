@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { AnnouncementItem } from "../../actions";
+import { updateAnnouncementStatus } from "../../actions";
 import { Plus, Megaphone, X, Loader2, Check, ImagePlus } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
@@ -13,6 +14,7 @@ export function AnnouncementList({ announcements: initialAnnouncements }: Announ
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>(initialAnnouncements);
   const [showModal, setShowModal] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState(false);
 
@@ -139,7 +141,7 @@ export function AnnouncementList({ announcements: initialAnnouncements }: Announ
         {announcements.length === 0 ? (
           <div className="col-span-full border border-dashed rounded-2xl p-10 text-center bg-card shadow-xs text-muted-foreground font-medium">
             <Megaphone className="h-8 w-8 mx-auto mb-2 text-muted-foreground/50" />
-            No announcements published yet. Click "Publish Announcement" above.
+            No announcements published yet. Click &ldquo;Publish Announcement&rdquo; above.
           </div>
         ) : (
           announcements.map((ann) => (
@@ -161,12 +163,54 @@ export function AnnouncementList({ announcements: initialAnnouncements }: Announ
                 <p className="text-xs text-muted-foreground leading-relaxed">{ann.description}</p>
                 {ann.image_url && <img src={ann.image_url} alt="" className="mt-3 h-40 w-full rounded-xl object-cover" />}
               </div>
-              <div className="border-t pt-4 mt-5 flex items-center justify-between text-xs text-muted-foreground">
+              <div className="border-t pt-4 mt-5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="text-[11px]">Published by: <span className="font-bold text-foreground">{ann.author?.name || "Barangay Official"}</span></span>
-                <span className="inline-flex items-center gap-1 font-bold text-emerald-600 text-[11px]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  Live on PWA
-                </span>
+                <div className="flex items-center gap-2">
+                  {ann.status === "Published" ? (
+                    <span className="inline-flex items-center gap-1 font-bold text-emerald-600 text-[11px]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      Live on PWA
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 font-semibold text-slate-600 text-[11px]">
+                      Archived (Hidden on PWA)
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={togglingId === ann.id}
+                    onClick={async () => {
+                      const nextStatus = ann.status === "Published" ? "Archived" : "Published";
+                      setTogglingId(ann.id);
+                      setErrorMsg(null);
+                      try {
+                        await updateAnnouncementStatus(ann.id, nextStatus);
+                        setAnnouncements((prev) =>
+                          prev.map((item) =>
+                            item.id === ann.id
+                              ? {
+                                  ...item,
+                                  status: nextStatus,
+                                  published_date: nextStatus === "Published" ? new Date().toISOString() : item.published_date,
+                                }
+                              : item
+                          )
+                        );
+                      } catch (err: any) {
+                        setErrorMsg(err?.message || "Unable to update announcement status.");
+                      } finally {
+                        setTogglingId(null);
+                      }
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors disabled:opacity-50 ${
+                      ann.status === "Published"
+                        ? "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                        : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                    }`}
+                  >
+                    {togglingId === ann.id ? "Saving…" : ann.status === "Published" ? "Archive" : "Publish to PWA"}
+                  </button>
+                </div>
               </div>
             </div>
           ))

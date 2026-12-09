@@ -81,9 +81,18 @@ export function ResidentTable({ residents }: ResidentTableProps) {
                   <tr key={res.id} className="hover:bg-muted/30 transition-colors group">
                     <td className="px-6 py-4 font-bold text-foreground">
                       <div className="flex items-center gap-3">
-                        <div className="h-9 w-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-extrabold text-sm border border-primary/20">
-                          {res.first_name.charAt(0)}
-                        </div>
+                        {res.avatar_url ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={res.avatar_url}
+                            alt={`${res.first_name} ${res.last_name}`}
+                            className="h-9 w-9 shrink-0 rounded-full border border-border object-cover shadow-2xs"
+                          />
+                        ) : (
+                          <div className="h-9 w-9 shrink-0 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-extrabold text-sm border border-primary/20">
+                            {res.first_name.charAt(0)}
+                          </div>
+                        )}
                         <div>
                           <p className="font-bold text-foreground">{res.last_name}, {res.first_name} {res.middle_name || ""}</p>
                           <p className="text-[10px] text-muted-foreground font-mono">{res.civil_status}</p>
@@ -167,11 +176,25 @@ export function ResidentTable({ residents }: ResidentTableProps) {
         >
           {/* Modal header */}
           <div className="flex items-start justify-between gap-4 px-6 pt-6 pb-4 shrink-0">
-            <div>
-              <h2 id="resident-profile-title" className="text-lg font-bold text-foreground">
-                {selectedResident.last_name}, {selectedResident.first_name} {selectedResident.middle_name || ""}
-              </h2>
-              <p className="text-xs text-muted-foreground">Resident Profile</p>
+            <div className="flex items-center gap-3.5 min-w-0">
+              {selectedResident.avatar_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={selectedResident.avatar_url}
+                  alt={`${selectedResident.first_name} ${selectedResident.last_name}`}
+                  className="h-14 w-14 shrink-0 rounded-full border-2 border-border object-cover shadow-xs"
+                />
+              ) : (
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-lg font-extrabold text-primary">
+                  {selectedResident.first_name.charAt(0)}
+                </div>
+              )}
+              <div className="min-w-0">
+                <h2 id="resident-profile-title" className="text-lg font-bold text-foreground truncate">
+                  {selectedResident.last_name}, {selectedResident.first_name} {selectedResident.middle_name || ""}
+                </h2>
+                <p className="text-xs text-muted-foreground">Resident Profile</p>
+              </div>
             </div>
             <button type="button" aria-label="Close resident profile" onClick={() => setSelectedResident(null)} className="rounded-lg p-2 hover:bg-muted shrink-0">
               <X className="h-5 w-5" />

@@ -1,8 +1,14 @@
 import time
-from typing import List
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+import httpx
+
+try:
+    from langchain_google_genai import GoogleGenerativeAIEmbeddings
+except (ImportError, OSError):
+    GoogleGenerativeAIEmbeddings = None
+
 from ..interfaces import EmbeddingProvider, EmbeddingRequest, EmbeddingResponse
 from core.config import settings
+
 
 class GeminiEmbeddingProvider(EmbeddingProvider):
     def __init__(self):
@@ -11,7 +17,7 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         self._dimension = 3072
         self._space_id = "gemini-embedding-2-v1"
         self._client = None
-        if settings.GEMINI_API_KEY:
+        if settings.GEMINI_API_KEY and GoogleGenerativeAIEmbeddings is not None:
             self._client = GoogleGenerativeAIEmbeddings(
                 model=f"models/{self._model}",
                 google_api_key=settings.GEMINI_API_KEY
@@ -30,15 +36,29 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         return self._dimension
 
     def is_available(self) -> bool:
-        return self._client is not None
+        return bool(self._client is not None or settings.GEMINI_API_KEY)
 
     def embed(self, request: EmbeddingRequest) -> EmbeddingResponse:
-        if not self._client:
+        if not self.is_available():
             raise RuntimeError("Gemini Embedding Provider not configured.")
-            
+
         start = time.time()
-        # This will raise exceptions natively if 429 occurs, allowing the queue to catch it.
-        embeddings = self._client.embed_documents(request.texts)
+        if self._client is not None:
+            embeddings = self._client.embed_documents(request.texts)
+        else:
+            response = httpx.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:batchEmbedContents",
+                headers={"x-goog-api-key": settings.GEMINI_API_KEY},
+                json={
+                    "requests": [
+                        {"model": f"models/{self._model}", "content": {"parts": [{"text": text}]}}
+                        for text in request.texts
+                    ]
+                },
+                timeout=30.0,
+            )
+            response.raise_for_status()
+            embeddings = [item["values"] for item in response.json().get("embeddings", [])]
         latency = int((time.time() - start) * 1000)
         
         return EmbeddingResponse(

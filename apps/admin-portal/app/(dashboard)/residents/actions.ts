@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { checkUserPermission } from "../administration/rbac-actions";
 
 export interface ResidentListItem {
@@ -23,6 +24,7 @@ export interface ResidentListItem {
   verification_status?: "Pending" | "Verified" | "Rejected";
   id_type?: string;
   id_photo_url?: string;
+  avatar_url?: string | null;
   address?: {
     house_number?: string;
     street?: string;
@@ -86,9 +88,27 @@ export async function fetchResidents(search = "", filter = "All"): Promise<Resid
     return matchesSearch && matchesCategory;
   });
 
+  const linkedUserIds = new Set<string>(filtered.map((resident: any) => resident.user_id).filter((id: unknown): id is string => typeof id === "string" && id.length > 0));
+  const avatarByUserId = new Map<string, string>();
+  try {
+    const admin = createAdminClient();
+    const ids = Array.from(linkedUserIds);
+    for (let offset = 0; offset < ids.length; offset += 10) {
+      await Promise.all(ids.slice(offset, offset + 10).map(async (id) => {
+        try {
+          const { data, error } = await admin.auth.admin.getUserById(id);
+          if (error) { console.warn("Avatar lookup failed:", error.message); return; }
+          const avatar = data?.user?.user_metadata?.avatar_url;
+          if (typeof avatar === "string" && avatar.startsWith("https://")) avatarByUserId.set(id, avatar);
+        } catch { console.warn("Avatar lookup failed"); }
+      }));
+    }
+  } catch { console.warn("Avatar client unavailable"); }
+
   // Cast address relation response object safely
   return filtered.sort((a: any,b: any) => String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || "")) || String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(a.id).localeCompare(String(b.id))).map((res: any) => ({
     ...res,
+    avatar_url: res.user_id ? (avatarByUserId.get(res.user_id) ?? null) : null,
     address: Array.isArray(res.address) ? res.address[0] : res.address,
   })) as ResidentListItem[];
 }
@@ -230,7 +250,8 @@ export async function fetchPendingVerifications(): Promise<PendingResident[]> {
     `)
     .eq("verification_status", "Pending")
     .not("user_id", "is", null)
-    .order("updated_at", { ascending: false }).order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    .order("updated_at", { ascending: false });
 
   if (error) throw new Error(error.message);
 
@@ -315,17 +336,29 @@ export async function approveResident(residentId: string): Promise<{ success: bo
 
   const { data: target } = await supabase
     .from("residents")
-    .select("user_id, first_name, last_name, email")
+    .select("user_id, first_name, last_name, email, verification_status")
     .eq("id", residentId)
     .maybeSingle();
 
   if (!target || target.user_id === user.id) throw new Error("Cannot review your own account or an unknown resident");
 
+  if (!target.user_id || !["Pending", "Verified"].includes(target.verification_status)) {
+    throw new Error("Only linked pending or verified residents can be activated.");
+  }
+
+  const adminClient = createAdminClient();
+  const { data: authAccount, error: lookupError } = await adminClient.auth.admin.getUserById(target.user_id);
+  if (lookupError || !authAccount?.user) throw new Error("Unable to locate the linked authentication account.");
+  if (!target.email || authAccount.user.email?.trim().toLowerCase() !== target.email.trim().toLowerCase()) {
+    throw new Error("Resident email does not match the linked authentication account.");
+  }
+
   const { data: updatedResident, error } = await supabase
     .from("residents")
-    .update({ verification_status: "Verified", updated_at: new Date().toISOString() })
+    .update({ verification_status: "Verified" })
     .eq("id", residentId)
-    .eq("verification_status", "Pending")
+    .eq("verification_status", target.verification_status)
+    .eq("user_id", target.user_id)
     .not("user_id", "is", null)
     .select("id, verification_status")
     .maybeSingle();
@@ -333,8 +366,35 @@ export async function approveResident(residentId: string): Promise<{ success: bo
   if (error) throw new Error(error.message);
   if (!updatedResident) throw new Error("Resident approval did not update a record. Check the resident ID and RLS permissions.");
 
+  // Do not report approval success unless Auth activation is confirmed.
+  try {
+    if (!authAccount.user.email_confirmed_at) {
+      const { data: activated, error: activationError } = await adminClient.auth.admin.updateUserById(target.user_id, { email_confirm: true });
+      if (activationError || !activated?.user?.email_confirmed_at) {
+        throw new Error(activationError?.message || "Auth confirmation was not returned.");
+      }
+    }
+  } catch (activationError) {
+    console.error("Resident Auth activation failed:", activationError);
+    if (target.verification_status === "Pending") {
+      const { data: reverted, error: revertError } = await supabase
+        .from("residents")
+        .update({ verification_status: "Pending" })
+        .eq("id", residentId)
+        .eq("user_id", target.user_id)
+        .eq("verification_status", "Verified")
+        .select("id")
+        .maybeSingle();
+      if (revertError || !reverted) {
+        console.error("Resident approval rollback failed:", revertError);
+        throw new Error("Account activation failed and approval could not be reverted. Contact an administrator.");
+      }
+    }
+    throw new Error("Account activation failed. Please retry approval or contact an administrator.");
+  }
+
   // Send resident notification
-  if (target?.user_id) {
+  if (target.verification_status === "Pending" && target.user_id) {
     await supabase.from("notifications").insert({
       user_id: target.user_id,
       title: "Resident Account Verified",
@@ -383,7 +443,6 @@ export async function rejectResident(residentId: string, reason?: string): Promi
   const updateData: Record<string, any> = {
     verification_status: "Rejected",
     rejection_reason: reason.trim(),
-    updated_at: new Date().toISOString(),
   };
 
   if (!target || target.user_id === user.id) throw new Error("Cannot review your own account or an unknown resident");
