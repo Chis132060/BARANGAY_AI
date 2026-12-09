@@ -250,8 +250,7 @@ export async function fetchPendingVerifications(): Promise<PendingResident[]> {
     `)
     .eq("verification_status", "Pending")
     .not("user_id", "is", null)
-    .order("created_at", { ascending: false })
-    .order("updated_at", { ascending: false });
+    .order("created_at", { ascending: false });
 
   if (error) throw new Error(error.message);
 
