@@ -336,17 +336,29 @@ export async function approveResident(residentId: string): Promise<{ success: bo
 
   const { data: target } = await supabase
     .from("residents")
-    .select("user_id, first_name, last_name, email")
+    .select("user_id, first_name, last_name, email, verification_status")
     .eq("id", residentId)
     .maybeSingle();
 
   if (!target || target.user_id === user.id) throw new Error("Cannot review your own account or an unknown resident");
 
+  if (!target.user_id || !["Pending", "Verified"].includes(target.verification_status)) {
+    throw new Error("Only linked pending or verified residents can be activated.");
+  }
+
+  const adminClient = createAdminClient();
+  const { data: authAccount, error: lookupError } = await adminClient.auth.admin.getUserById(target.user_id);
+  if (lookupError || !authAccount?.user) throw new Error("Unable to locate the linked authentication account.");
+  if (!target.email || authAccount.user.email?.trim().toLowerCase() !== target.email.trim().toLowerCase()) {
+    throw new Error("Resident email does not match the linked authentication account.");
+  }
+
   const { data: updatedResident, error } = await supabase
     .from("residents")
     .update({ verification_status: "Verified", updated_at: new Date().toISOString() })
     .eq("id", residentId)
-    .eq("verification_status", "Pending")
+    .eq("verification_status", target.verification_status)
+    .eq("user_id", target.user_id)
     .not("user_id", "is", null)
     .select("id, verification_status")
     .maybeSingle();
@@ -354,18 +366,35 @@ export async function approveResident(residentId: string): Promise<{ success: bo
   if (error) throw new Error(error.message);
   if (!updatedResident) throw new Error("Resident approval did not update a record. Check the resident ID and RLS permissions.");
 
-  // Confirm Supabase Auth email upon staff verification so approved residents can sign in immediately.
-  if (target?.user_id) {
-    try {
-      const adminClient = createAdminClient();
-      await adminClient.auth.admin.updateUserById(target.user_id, { email_confirm: true });
-    } catch (confirmErr) {
-      console.warn("Unable to mark auth email confirmed on approval:", confirmErr);
+  // Do not report approval success unless Auth activation is confirmed.
+  try {
+    if (!authAccount.user.email_confirmed_at) {
+      const { data: activated, error: activationError } = await adminClient.auth.admin.updateUserById(target.user_id, { email_confirm: true });
+      if (activationError || !activated?.user?.email_confirmed_at) {
+        throw new Error(activationError?.message || "Auth confirmation was not returned.");
+      }
     }
+  } catch (activationError) {
+    console.error("Resident Auth activation failed:", activationError);
+    if (target.verification_status === "Pending") {
+      const { data: reverted, error: revertError } = await supabase
+        .from("residents")
+        .update({ verification_status: "Pending", updated_at: new Date().toISOString() })
+        .eq("id", residentId)
+        .eq("user_id", target.user_id)
+        .eq("verification_status", "Verified")
+        .select("id")
+        .maybeSingle();
+      if (revertError || !reverted) {
+        console.error("Resident approval rollback failed:", revertError);
+        throw new Error("Account activation failed and approval could not be reverted. Contact an administrator.");
+      }
+    }
+    throw new Error("Account activation failed. Please retry approval or contact an administrator.");
   }
 
   // Send resident notification
-  if (target?.user_id) {
+  if (target.verification_status === "Pending" && target.user_id) {
     await supabase.from("notifications").insert({
       user_id: target.user_id,
       title: "Resident Account Verified",
