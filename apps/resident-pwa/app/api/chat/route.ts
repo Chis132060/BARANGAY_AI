@@ -99,7 +99,7 @@ export async function POST(request: NextRequest) {
   // is opt-in by database preference (never trusted from the request body).
   // A bounded history supports explicit recall, not fake persistent facts or
   // memory of every message ever written.
-  let residentMemory = { turns: [] as Array<{ sender: "user" | "ai"; message: string; id: string; created_at: string | null; session_id: string | null }>, remembersOtherChats: false, context: "", currentTurns: undefined as Array<{sender:"user"|"ai";message:string;id:string;created_at:string|null;session_id:string|null}> | undefined };
+  let residentMemory: Awaited<ReturnType<typeof getResidentChatMemory>> = { turns: [], remembersOtherChats: false, context: "", currentTurns: [] };
   try {
     residentMemory = await getResidentChatMemory(supabase, user.id, sessionId);
   } catch {

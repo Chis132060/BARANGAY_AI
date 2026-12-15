@@ -119,7 +119,7 @@ export function resolvePolicyFollowup(message: string, turns: StoredTurn[] = [])
     const prior = turn.message.trim().toLowerCase().replace(/[?!.,]+$/g, "").trim();
     if (prior === normalized) continue;
     const numbers = [...new Set(Array.from(turn.message.matchAll(/\b(\d{4})\s*[-–—]\s*(\d{4})\b/g), match=>match[1]+"-"+match[2]))];
-    return numbers.length === 1 && /ordinance|ordinansa|ordinansiya/i.test(turn.message) ? "Explain Butuan Ordinance " + numbers[0] : null;
+    return numbers.length === 1 && /\bbutuan\b/i.test(turn.message) && !/\bquezon\b/i.test(turn.message) && /ordinance|ordinansa|ordinansiya/i.test(turn.message) ? "Explain Butuan Ordinance " + numbers[0] : null;
   }
   return null;
 }
