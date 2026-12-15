@@ -143,7 +143,7 @@ export default function KnowledgePage() {
       } else {
         throw new Error("Choose PDF, DOCX, TXT, or Markdown.");
       }
-      if (text.includes("\\0")) throw new Error("Binary content cannot be uploaded as text.");
+      if (text.includes("\0")) throw new Error("Binary content cannot be uploaded as text.");
       if (!text.trim()) throw new Error("No readable text found. Scanned PDFs need OCR before upload.");
       if (text.length > 150000) throw new Error("Document text exceeds 150,000 characters; split into smaller documents.");
       setTextContent(text);
