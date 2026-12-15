@@ -70,3 +70,20 @@ test("administration create controls honor create permission, not edit permissio
   const policies = read("../app/(dashboard)/administration/policies/actions.ts");
   assert.match(policies, /id \? "canEdit" : "canCreate"/);
 });
+
+test("admin role lookup fails closed without trusting mutable or stale metadata", () => {
+  assert.doesNotMatch(adminMiddleware, /(?:user_metadata|app_metadata)\?\.role/);
+  assert.match(adminMiddleware, /roleLookupFailed = true/);
+});
+test("communication labels resolve only names of rows visible under session RLS", () => {
+  const communication = read("../app/(dashboard)/communication/actions.ts");
+  const resolve = communication.split("async function resolveVisibleUserNames")[1].split("export async function fetchAnnouncements")[0];
+  assert.match(resolve, /\.select\("id,name"\)/);
+  assert.doesNotMatch(resolve, /email|role_id/);
+  for (const [action, field] of [["fetchAnnouncements","published_by"],["fetchTransactionLogs","user_id"]]) {
+    const section = communication.split("export async function " + action + "(")[1].split("export async function ")[0];
+    assert.match(section, /checkUserPermission\(user.id, "communication", "canView"\)/);
+    assert.ok(section.indexOf("checkUserPermission") < section.indexOf("resolveVisibleUserNames"));
+    assert.ok(section.includes("rows.map(row => row." + field + ")"));
+  }
+});

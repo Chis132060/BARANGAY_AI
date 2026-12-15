@@ -81,14 +81,8 @@ export async function middleware(request: NextRequest) {
         .eq("id", user.id)
         .maybeSingle();
       if (userError) {
-        const metaRole = (user.user_metadata?.role || user.app_metadata?.role) as string | undefined;
-        if (metaRole && ADMIN_ROLES.has(metaRole)) {
-          userRole = metaRole;
-          roleLookupFailed = false;
-        } else {
-          roleLookupFailed = true;
-          console.warn("[Admin Middleware] Could not load user role ID:", userError.message);
-        }
+        roleLookupFailed = true;
+        console.warn("[Admin Middleware] Could not load user role ID:", userError.message);
       } else if (userData?.role_id) {
         const { data: roleData, error: roleError } = await supabase
           .from("roles")
@@ -96,26 +90,16 @@ export async function middleware(request: NextRequest) {
           .eq("id", userData.role_id)
           .maybeSingle();
         if (roleError) {
-          const metaRole = (user.user_metadata?.role || user.app_metadata?.role) as string | undefined;
-          if (metaRole && ADMIN_ROLES.has(metaRole)) {
-            userRole = metaRole;
-            roleLookupFailed = false;
-          } else {
-            roleLookupFailed = true;
-            console.warn("[Admin Middleware] Could not resolve role name:", roleError.message);
-          }
+          roleLookupFailed = true;
+          console.warn("[Admin Middleware] Could not resolve role name:", roleError.message);
         } else {
           userRole = roleData?.name ?? null;
           roleLookupFailed = !userRole;
         }
       } else {
-        const metaRole = (user.user_metadata?.role || user.app_metadata?.role) as string | undefined;
-        if (metaRole && ADMIN_ROLES.has(metaRole)) {
-          userRole = metaRole;
-          roleLookupFailed = false;
-        } else {
-          roleLookupFailed = true;
-        }
+        // A missing identity row is not authorization. Keep the session for
+        // recovery, but never trust mutable or stale metadata for admin access.
+        roleLookupFailed = true;
       }
     }
   } catch (err) {
