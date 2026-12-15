@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useTransition, type MouseEvent } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { ChevronDown, ChevronRight, X } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { ChevronDown, ChevronRight, Loader2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "../auth-provider";
 import { navigationConfig } from "../../lib/navigation";
@@ -11,6 +11,17 @@ import { createClient } from "@/lib/supabase/client";
 
 export function Sidebar() {
   const pathname = usePathname();
+  const router = useRouter();
+  const [isNavigating, startNavigation] = useTransition();
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+  const navigate = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || href === "#") return;
+    if (href === pathname) return;
+    event.preventDefault();
+    setPendingHref(href);
+    startNavigation(() => router.push(href));
+  };
+  useEffect(() => { if (!isNavigating) setPendingHref(null); }, [isNavigating, pathname]);
   const { role, permissions, hasPermission } = useAuth();
   const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({});
   const [queueCounts, setQueueCounts] = useState<Record<string, number>>({});
@@ -185,9 +196,14 @@ export function Sidebar() {
                         <Link
                           key={child.href}
                           href={child.href}
+                          onClick={(event) => navigate(event, child.href)}
+                          aria-current={isActive ? "page" : undefined}
+                          aria-busy={isNavigating && pendingHref === child.href}
                           className={cn(
                             "flex items-center gap-2 px-3 py-2 rounded-lg text-[11px] font-semibold transition-all relative",
-                            isActive
+                            isNavigating && pendingHref === child.href
+                              ? "text-primary bg-primary/10 ring-1 ring-primary/30"
+                              : isActive
                               ? "text-primary bg-primary/15 font-bold shadow-2xs"
                               : "text-muted-foreground hover:bg-accent hover:text-foreground"
                           )}
@@ -196,6 +212,7 @@ export function Sidebar() {
                             <span className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-4 bg-primary rounded-full" />
                           )}
                           <span className="pl-1 flex-1">{child.title}</span>
+                          {isNavigating && pendingHref === child.href && <Loader2 aria-label="Loading section" className="h-4 w-4 shrink-0 motion-safe:animate-spin" />}
                           {(queueCounts[child.href] ?? 0) > 0 && (
                             <span className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums" aria-label={`${queueCounts[child.href]} pending`}>
                               {queueCounts[child.href] > 99 ? "99+" : queueCounts[child.href]}
@@ -215,9 +232,14 @@ export function Sidebar() {
             <Link
               key={module.title}
               href={module.href || "#"}
+              onClick={(event) => navigate(event, module.href || "#")}
+              aria-current={isActive ? "page" : undefined}
+              aria-busy={isNavigating && pendingHref === module.href}
               className={cn(
                 "flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all duration-200 relative overflow-hidden group",
-                isActive
+                isNavigating && pendingHref === module.href
+                  ? "text-primary bg-primary/10 ring-1 ring-primary/30"
+                  : isActive
                   ? "bg-gradient-to-r from-primary to-blue-500 text-primary-foreground shadow-lg shadow-primary/30"
                   : "text-muted-foreground hover:bg-primary/8 hover:text-foreground"
               )}
@@ -235,7 +257,8 @@ export function Sidebar() {
               )}>
                 <module.icon className="h-3.5 w-3.5" />
               </span>
-              <span>{module.title}</span>
+              <span className="flex-1">{module.title}</span>
+              {isNavigating && pendingHref === module.href && <Loader2 aria-label="Loading section" className="h-4 w-4 shrink-0 motion-safe:animate-spin" />}
             </Link>
           );
         })}
