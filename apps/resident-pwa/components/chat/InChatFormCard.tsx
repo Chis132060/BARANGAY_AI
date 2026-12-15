@@ -246,7 +246,7 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
       </div>
 
       {/* Keep the form in Ate Sora's one chat scroll area, not a second modal or viewport. */}
-      <div className="space-y-5 p-4">
+      <div className="space-y-4 p-3 sm:p-4">
         {catalogLoading && <p role="status" className="flex items-center gap-2 rounded-2xl bg-blue-50 p-4 text-sm text-blue-900">
           <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> Loading current service catalog...
         </p>}
@@ -271,7 +271,7 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
               </label>
               <textarea id={`chat-purpose-${instanceId}-${catalog.id}`} required rows={3} maxLength={2000}
                 value={purpose} onChange={event => setPurpose(event.target.value)}
-                className="block w-full resize-y rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 outline-none placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 min-h-[88px]"
+                className="block min-h-24 w-full resize-y rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 outline-none placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                 placeholder="Why do you need this document?" />
               <p className="mt-1.5 text-right text-xs text-slate-500">{purpose.length}/2000 characters</p>
             </div>
@@ -381,7 +381,7 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />{submitError}
             </p>}
             <button type="submit" disabled={submitting}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-700 px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:opacity-50 min-h-[44px]">
+              className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl bg-blue-700 px-4 text-sm font-bold text-white shadow-sm transition-colors hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
               {submitting ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> : <Send className="h-5 w-5" aria-hidden="true" />}
               {submitting ? "Submitting request..." : "Submit Document Request"}
             </button>
