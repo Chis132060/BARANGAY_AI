@@ -39,6 +39,6 @@ test("other quick actions keep their own icons and visible labels", () => {
   for (const icon of ["FileText", "ClipboardList", "Megaphone"]) {
     assert.ok(home.includes("icon: " + icon), "Expected other action icon " + icon);
   }
-  assert.match(home, /<Icon className="h-5 w-5" aria-hidden="true" \/>/);
+  assert.match(home, /<Icon className="h-6 w-6" aria-hidden="true" \/>/);
   assert.match(home, /Get help with barangay services/);
 });
