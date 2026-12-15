@@ -32,3 +32,8 @@ SELECT public.set_knowledge_publication('f2000000-0000-4000-8000-000000000004','
 DO $$ BEGIN IF (SELECT count(*) FROM public.keyword_search_chunks('Updated synthetic document',20))<>0 THEN RAISE EXCEPTION 'archive leaked'; END IF; END $$;
 SELECT public.set_knowledge_publication('f2000000-0000-4000-8000-000000000004','active');
 DO $$ BEGIN IF (SELECT count(*) FROM public.keyword_search_chunks('Updated synthetic document',20))<>1 THEN RAISE EXCEPTION 'restore failed'; END IF; END $$;
+
+DO $$ BEGIN
+ IF NOT EXISTS(SELECT 1 FROM public.knowledge_index_status(ARRAY['f2000000-0000-4000-8000-000000000004'::uuid]) s WHERE s.total_chunks=1 AND s.indexed_chunks=1 AND s.approved_chunks=1 AND s.pending_jobs=0 AND s.failed_jobs=0) THEN RAISE EXCEPTION 'index status mismatch'; END IF;
+ IF has_function_privilege('authenticated','public.knowledge_index_status(uuid[])','EXECUTE') THEN RAISE EXCEPTION 'index status exposed'; END IF;
+END $$;
