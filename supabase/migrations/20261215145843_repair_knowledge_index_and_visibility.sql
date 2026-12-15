@@ -404,7 +404,7 @@ GRANT EXECUTE ON FUNCTION public.match_knowledge_chunks(vector, double precision
 -- Accurate indexing progress; no vectors or document contents leave this RPC.
 CREATE OR REPLACE FUNCTION public.knowledge_index_status(p_doc_ids uuid[])
 RETURNS TABLE(doc_id uuid,total_chunks bigint,indexed_chunks bigint,pending_jobs bigint,failed_jobs bigint,approved_chunks bigint)
-LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public,extensions AS $
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public,extensions AS $$
   WITH chunks AS (
     SELECT c.id,c.doc_id::text AS document_id,c.publication_status,
       c.fts_vector IS NOT NULL AND (
@@ -419,7 +419,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public,extension
     count(c.id) FILTER(WHERE c.publication_status='approved')
   FROM public.knowledge_docs d LEFT JOIN chunks c ON c.document_id=d.id::text
   WHERE d.id=ANY(p_doc_ids) GROUP BY d.id;
-$;
+$$;
 REVOKE ALL ON FUNCTION public.knowledge_index_status(uuid[]) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.knowledge_index_status(uuid[]) TO service_role;
 
