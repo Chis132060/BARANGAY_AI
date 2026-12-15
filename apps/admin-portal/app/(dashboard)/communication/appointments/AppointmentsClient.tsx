@@ -664,7 +664,7 @@ export function AppointmentsClient({ appointments, residents, onCreate, onStatus
                           <div>
                             <h4 className="font-bold text-sm text-emerald-900">Mark as Completed</h4>
                             <p className="text-xs text-emerald-700 mt-1">
-                              This will mark the appointment as completed. If linked to a document pickup, the document will be marked as "Released".
+                              This will mark the appointment as completed. If linked to a document pickup, the document will be marked as &quot;Released&quot;.
                             </p>
                           </div>
                         </div>
