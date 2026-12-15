@@ -1,5 +1,7 @@
 "use client";
 
+import { useAuth } from "@/components/auth-provider";
+
 import { AdminTable } from "@/components/ui/AdminTable";
 import { useState } from "react";
 import {
@@ -58,6 +60,11 @@ interface RolesClientProps {
 }
 
 export function RolesClient({ initialRoles }: RolesClientProps) {
+  const { role, hasPermission } = useAuth();
+  const canManage = role === "Super Admin";
+  const canCreate = canManage && hasPermission("administration", "canCreate");
+  const canEdit = canManage && hasPermission("administration", "canEdit");
+  const canDelete = canManage && hasPermission("administration", "canDelete");
   const [roles, setRoles] = useState<RoleWithPermissions[]>(initialRoles);
   const [editingRole, setEditingRole] = useState<RoleWithPermissions | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -73,7 +80,7 @@ export function RolesClient({ initialRoles }: RolesClientProps) {
   }
 
   async function handleCreateRole() {
-    if (!newRoleName.trim()) return;
+    if (!canCreate || !newRoleName.trim()) return;
     setSaving(true);
     try {
       const created = await createRole(newRoleName.trim());
@@ -88,6 +95,7 @@ export function RolesClient({ initialRoles }: RolesClientProps) {
   }
 
   async function handleDeleteRole(id: string, name: string) {
+    if (!canDelete) return;
     if (!confirm(`Delete role "${name}"? This will remove all its permissions.`)) return;
     setDeleting(id);
     try {
@@ -101,6 +109,7 @@ export function RolesClient({ initialRoles }: RolesClientProps) {
   }
 
   function openPermEditor(role: RoleWithPermissions) {
+    if (!canEdit) return;
     setEditingRole(role);
     // Build current permissions map
     const edits: Record<string, Record<string, boolean>> = {};
@@ -142,7 +151,7 @@ export function RolesClient({ initialRoles }: RolesClientProps) {
   }
 
   async function handleSavePermissions() {
-    if (!editingRole) return;
+    if (!canEdit || !editingRole) return;
     setSaving(true);
     try {
       const perms: Omit<PermissionRecord, "id" | "role_id">[] = MODULES.map((mod) => ({
@@ -194,6 +203,7 @@ export function RolesClient({ initialRoles }: RolesClientProps) {
           </p>
         </div>
         <button
+          disabled={!canCreate}
           onClick={() => setShowCreateModal(true)}
           className="flex items-center gap-2 bg-primary text-primary-foreground font-bold px-4 py-2 rounded-xl text-xs shadow-md shadow-primary/20 hover:bg-primary/95 transition-all"
         >
@@ -216,6 +226,7 @@ export function RolesClient({ initialRoles }: RolesClientProps) {
                   {r.user_count || 0} Users
                 </span>
                 <button
+                  disabled={!canEdit}
                   onClick={() => openPermEditor(r)}
                   className="p-1.5 rounded-lg hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
                   title="Edit permissions"
@@ -224,7 +235,7 @@ export function RolesClient({ initialRoles }: RolesClientProps) {
                 </button>
                 <button
                   onClick={() => handleDeleteRole(r.id, r.name)}
-                  disabled={deleting === r.id}
+                  disabled={!canDelete || deleting === r.id}
                   className="p-1.5 rounded-lg hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors disabled:opacity-50"
                   title="Delete role"
                 >
@@ -311,7 +322,7 @@ export function RolesClient({ initialRoles }: RolesClientProps) {
               </button>
               <button
                 onClick={handleCreateRole}
-                disabled={saving || !newRoleName.trim()}
+                disabled={!canCreate || saving || !newRoleName.trim()}
                 className="flex items-center gap-2 bg-primary hover:bg-primary/95 text-primary-foreground font-bold px-4 py-2 rounded-xl text-xs transition-all shadow-md shadow-primary/20 disabled:opacity-50"
               >
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -400,7 +411,7 @@ export function RolesClient({ initialRoles }: RolesClientProps) {
               </button>
               <button
                 onClick={handleSavePermissions}
-                disabled={saving}
+                disabled={!canEdit || saving}
                 className="flex items-center gap-2 bg-primary hover:bg-primary/95 text-primary-foreground font-bold px-4 py-2 rounded-xl text-xs transition-all shadow-md shadow-primary/20 disabled:opacity-50"
               >
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}

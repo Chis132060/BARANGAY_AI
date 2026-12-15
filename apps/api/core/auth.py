@@ -59,10 +59,9 @@ def require_document_manager(user_id: str, action: str = "create") -> str:
         name = role.get("name") if isinstance(role,dict) else None
         if name not in {"Super Admin","Barangay Captain","Secretary","Staff"}:
             raise HTTPException(status_code=403, detail="Document management permission required")
-        if name not in {"Super Admin","Barangay Captain"}:
-            rows = db.table("permissions").select(f"module,can_{action}").eq("role_id",account["role_id"]).in_("module",["documents","*"]).execute().data or []
-            if not any(row.get(f"can_{action}") is True for row in rows):
-                raise HTTPException(status_code=403, detail="Document management permission required")
+        rows = db.table("permissions").select(f"module,can_{action}").eq("role_id",account["role_id"]).in_("module",["documents","*"]).execute().data or []
+        if not any(row.get(f"can_{action}") is True for row in rows):
+            raise HTTPException(status_code=403, detail="Document management permission required")
         return name
     except HTTPException:
         raise

@@ -1,5 +1,7 @@
 "use client";
 
+import { useAuth } from "@/components/auth-provider";
+
 import { AdminTable } from "@/components/ui/AdminTable";
 import { useState, useMemo } from "react";
 import { Loader2, Search, Pencil, Trash2, X, ShieldCheck, Users as UsersIcon, KeyRound, Eye, EyeOff, CheckCircle2 } from "lucide-react";
@@ -30,6 +32,10 @@ const ROLE_BADGE_STYLES: Record<string, string> = {
 };
 
 export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
+  const { role, hasPermission } = useAuth();
+  const canEdit = hasPermission("administration", "canEdit");
+  const canDelete = hasPermission("administration", "canDelete");
+  const canManageAccess = role === "Super Admin" && canEdit;
   const [users, setUsers] = useState<SystemUser[]>(initialUsers);
   const [roles] = useState<RoleRecord[]>(initialRoles);
   const [search, setSearch] = useState("");
@@ -91,6 +97,7 @@ export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
   }, [users, search, roleFilter]);
 
   function handleEdit(user: SystemUser) {
+    if (!canEdit) return;
     setActionError(null);
     setEditingUser(user);
     setEditForm({ name: user.name, email: user.email, role_id: user.role_id });
@@ -98,11 +105,11 @@ export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
   }
 
   async function handleSave() {
-    if (!editingUser) return;
+    if (!canEdit || !editingUser) return;
     setSaving(true);
     setActionError(null);
     try {
-      await updateSystemUser(editingUser.id, { name: editForm.name, role_id: editForm.role_id });
+      await updateSystemUser(editingUser.id, { name: editForm.name, ...(canManageAccess ? { role_id: editForm.role_id } : {}) });
       setUsers((prev) =>
         prev.map((u) =>
           u.id === editingUser.id
@@ -125,6 +132,7 @@ export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
   }
 
   async function handleDelete(id: string) {
+    if (!canDelete) return;
     setDeleting(id);
     setActionError(null);
     try {
@@ -138,6 +146,7 @@ export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
   }
 
   function openResetModal(user: SystemUser) {
+    if (!canManageAccess) return;
     setResettingUser(user);
     setNewPassword("");
     setConfirmPassword("");
@@ -161,7 +170,7 @@ export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
   }
 
   async function handlePasswordReset() {
-    if (!resettingUser) return;
+    if (!canManageAccess || !resettingUser) return;
     if (newPassword.trim().length < 8) {
       setResetError("New password must be at least 8 characters.");
       return;
@@ -296,6 +305,7 @@ export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
                       <div className="flex items-center justify-end gap-1">
                         <button
                           type="button"
+                          disabled={!canManageAccess}
                           onClick={() => openResetModal(user)}
                           className="p-1.5 rounded-lg hover:bg-amber-50 text-muted-foreground hover:text-amber-700 transition-colors"
                           title="Change password"
@@ -305,6 +315,7 @@ export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
                         </button>
                         <button
                           type="button"
+                          disabled={!canEdit}
                           onClick={() => handleEdit(user)}
                           className="p-1.5 rounded-lg hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
                           title="Edit user"
@@ -314,7 +325,7 @@ export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
                         </button>
                         <button
                           onClick={() => handleDelete(user.id)}
-                          disabled={deleting === user.id}
+                          disabled={!canDelete || deleting === user.id}
                           className="p-1.5 rounded-lg hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors disabled:opacity-50"
                           title="Delete user"
                         >
@@ -373,6 +384,7 @@ export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
               <div>
                 <label className="block text-xs font-semibold text-muted-foreground uppercase mb-1">Role</label>
                 <select
+                  disabled={!canManageAccess}
                   value={editForm.role_id}
                   onChange={(e) => setEditForm((f) => ({ ...f, role_id: e.target.value }))}
                   className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
@@ -393,7 +405,7 @@ export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
               </button>
               <button
                 onClick={handleSave}
-                disabled={saving}
+                disabled={!canEdit || saving}
                 className="flex items-center gap-2 bg-primary hover:bg-primary/95 text-primary-foreground font-bold px-4 py-2 rounded-xl text-xs transition-all shadow-md shadow-primary/20 disabled:opacity-50"
               >
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -499,7 +511,7 @@ export function UsersClient({ initialUsers, initialRoles }: UsersClientProps) {
                 <button
                   type="button"
                   onClick={handlePasswordReset}
-                  disabled={resetSaving}
+                  disabled={!canManageAccess || resetSaving}
                   className="flex items-center gap-2 bg-primary hover:bg-primary/95 text-primary-foreground font-bold px-4 py-2 rounded-xl text-xs transition-all shadow-md shadow-primary/20 disabled:opacity-50"
                 >
                   {resetSaving && <Loader2 className="h-4 w-4 animate-spin" />}
