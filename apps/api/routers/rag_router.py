@@ -44,11 +44,21 @@ class ChatResponse(BaseModel):
 
 # â”€â”€ Endpoints â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+def knowledge_document(db, doc_id, actor_role):
+    result = db.table("knowledge_docs").select(
+        "id,title,source_type,audience,status,uploaded_by,extracted_text"
+    ).eq("id",doc_id).maybe_single().execute()
+    doc = result.data
+    if not doc or (doc.get("audience")=="admin" and actor_role not in {"Super Admin","Barangay Captain"}):
+        raise HTTPException(status_code=404, detail="Document not found")
+    return doc
+
+
 @router.post("/ingest")
 async def ingest_document(request: IngestRequest, authorization: Optional[str] = Header(default=None)):
-    """Chunk, embed, and store a document into the knowledge base."""
+    """Store an authorized immutable draft and start bounded indexing."""
     user = await require_user(authorization)
-    require_document_manager(user["id"])
+    actor_role = require_document_manager(user["id"])
     try:
         doc_id = str(UUID(request.doc_id))
     except ValueError:
@@ -57,38 +67,44 @@ async def ingest_document(request: IngestRequest, authorization: Optional[str] =
         raise HTTPException(status_code=400, detail="Provide readable text of up to 150000 characters.")
     try:
         db = get_supabase_client()
-        doc = db.table("knowledge_docs").select(
-            "id,title,source_type,audience,status"
-        ).eq("id", doc_id).maybe_single().execute().data
-        if not doc:
-            raise HTTPException(status_code=404, detail="Document not found")
+        doc = knowledge_document(db,doc_id,actor_role)
         if doc.get("status") != "draft":
             raise HTTPException(status_code=409, detail="Only private drafts may be indexed.")
-        if doc.get("audience") == "admin":
-            account = db.table("users").select("role:roles(name)").eq(
-                "id", user["id"]
-            ).maybe_single().execute().data or {}
-            role = account.get("role")
-            if isinstance(role, list):
-                role = role[0] if role else None
-            if not isinstance(role, dict) or role.get("name") not in {"Super Admin", "Barangay Captain"}:
-                raise HTTPException(status_code=403, detail="Elevated document permission required.")
-        existing = db.table("knowledge_chunks").select("id").eq("doc_id", doc_id).limit(1).execute()
-        if existing.data:
-            raise HTTPException(status_code=409, detail="This draft already contains indexed text. Create a new revision.")
-        # Publication and provenance come from reviewed server-side records,
-        # not arbitrary request metadata. Every new chunk remains a draft.
-        chunk_count = await rag_service.ingest_document(
-            doc_id=doc_id,
-            text=request.text,
-            metadata={"title": doc["title"], "audience": doc["audience"], "source_type": doc["source_type"]},
-        )
-        return {"status": "success", "chunks_created": chunk_count}
+        if str(doc.get("uploaded_by")) != user["id"]:
+            require_document_manager(user["id"],"edit")
+        if doc.get("extracted_text") is not None and doc["extracted_text"] != request.text.strip():
+            raise HTTPException(status_code=409, detail="Create a new revision to edit indexed text.")
+        chunk_count = await rag_service.ingest_document(doc_id=doc_id,text=request.text)
+        return {"status":"stored","chunks_created":chunk_count}
     except HTTPException:
         raise
     except Exception:
         logger.exception("Knowledge draft ingestion failed")
         raise HTTPException(status_code=503, detail="Knowledge indexing temporarily unavailable.")
+
+
+@router.post("/ingest/{doc_id}/retry")
+async def retry_knowledge_index(doc_id: UUID, authorization: Optional[str] = Header(default=None)):
+    """Retry failed or incomplete vectors without changing document visibility."""
+    user = await require_user(authorization)
+    actor_role = require_document_manager(user["id"],"edit")
+    db = get_supabase_client()
+    knowledge_document(db,str(doc_id),actor_role)
+    try:
+        import asyncio
+        from services.ai.embeddings import embedding_manager
+        from services.ai.embeddings.queue import EmbeddingQueue
+        def index():
+            queue = EmbeddingQueue(embedding_manager)
+            queue.enqueue_document(str(doc_id),retry_failed=True)
+            queue.process_queue(document_id=str(doc_id),max_batches=1)
+        await asyncio.to_thread(index)
+        return {"status":"batch_attempted"}
+    except ValueError:
+        raise HTTPException(status_code=409,detail="Document has no stored text or a supported embedding provider.")
+    except Exception:
+        logger.exception("Knowledge indexing retry failed")
+        raise HTTPException(status_code=503,detail="Knowledge indexing temporarily unavailable.")
 
 
 @router.post("/chat", response_model=ChatResponse)
