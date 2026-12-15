@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 from typing import List, Dict, Any
 from services.supabase_service import get_supabase_client
 from services.ai.embeddings import embedding_manager
@@ -42,37 +43,56 @@ class HybridRetriever:
                     "match_knowledge_chunks",
                     {"query_embedding": query_embedding, "match_threshold": threshold, "match_count": limit}
                 ).execute()
-                rows = self._filter_public_active_chunks(legacy_res.data or [])
+                rows = legacy_res.data or []
 
-            return rows
+            return self._filter_public_active_chunks(rows)
         except Exception as e:
             logger.error(f"Vector search failed: {e}")
             return []
 
     def _filter_public_active_chunks(self, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Fail closed when legacy RPCs omit publication/audience filters."""
-        if not rows:
-            return []
-        if all(r.get("publication_status") == "approved" and r.get("audience") == "public" for r in rows):
-            return rows
-        doc_ids = list({str(r["doc_id"]) for r in rows if r.get("doc_id")})
-        if not doc_ids:
+        """Recheck every candidate against current chunk AND parent visibility.
+
+        Legacy vector and keyword RPCs may omit access fields. Never infer
+        approval from model metadata or from a parent document alone.
+        """
+        ids = list({str(row.get("id") or row.get("chunk_id")) for row in rows
+                    if row.get("id") or row.get("chunk_id")})
+        if not ids:
             return []
         try:
-            docs_res = (
-                self.supabase.table("knowledge_docs")
-                .select("id,audience,status")
-                .in_("id", doc_ids)
-                .execute()
-            )
-            allowed = {
-                str(d["id"])
-                for d in (docs_res.data or [])
-                if d.get("audience") == "public" and d.get("status") == "active"
+            chunks = self.supabase.table("knowledge_chunks").select(
+                "id,doc_id,audience,publication_status,effective_from,expires_at,barangay_id"
+            ).in_("id", ids).execute().data or []
+            doc_ids = list({str(chunk["doc_id"]) for chunk in chunks if chunk.get("doc_id")})
+            if not doc_ids:
+                return []
+            parents = self.supabase.table("knowledge_docs").select(
+                "id,audience,status"
+            ).in_("id", doc_ids).execute().data or []
+            allowed_docs = {str(doc["id"]) for doc in parents
+                            if doc.get("audience") == "public" and doc.get("status") == "active"}
+            now = datetime.now(timezone.utc)
+
+            def current(value, starts):
+                if value is None:
+                    return True
+                date = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+                return date <= now if starts else date > now
+
+            allowed_chunks = {
+                str(chunk["id"]): str(chunk["doc_id"]) for chunk in chunks
+                if str(chunk.get("doc_id")) in allowed_docs
+                and chunk.get("audience") == "public"
+                and chunk.get("publication_status") == "approved"
+                and chunk.get("barangay_id") is None
+                and current(chunk.get("effective_from"), True)
+                and current(chunk.get("expires_at"), False)
             }
-            return [r for r in rows if str(r.get("doc_id")) in allowed]
-        except Exception as e:
-            logger.warning(f"Could not verify knowledge_docs visibility, failing closed: {e}")
+            return [{**row, "doc_id": allowed_chunks[str(row.get("id") or row.get("chunk_id"))]}
+                    for row in rows if str(row.get("id") or row.get("chunk_id")) in allowed_chunks]
+        except Exception:
+            logger.warning("Could not verify current knowledge visibility; retrieval failed closed.")
             return []
 
     async def _keyword_search(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
@@ -84,7 +104,11 @@ class HybridRetriever:
         """
         try:
             db_response = self.supabase.rpc("keyword_search_chunks", {"search_term": query, "match_count": limit}).execute()
-            return self._filter_public_active_chunks(db_response.data or [])
+            rows = self._filter_public_active_chunks(db_response.data or [])
+            # Exact full-text results need a bounded relevance score even when
+            # the embedding provider is offline. The RPC has already matched
+            # all query terms; keep trust/freshness checks downstream.
+            return [{**row, "similarity": 0.72} for row in rows if float(row.get("rank") or 0) > 0]
         except Exception as e:
             # It's highly likely the RPC doesn't exist yet, catch and ignore
             logger.debug(f"Keyword search RPC not found or failed, skipping: {e}")
