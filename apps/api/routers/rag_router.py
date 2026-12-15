@@ -5,7 +5,7 @@ from uuid import UUID
 import logging
 from services.urgent_safety import urgent_safety_reply
 
-from core.auth import require_chat_access, require_document_manager, require_user
+from core.auth import enforce_chat_quota, require_document_manager, require_user
 from services.orchestrator import rag_service
 from services.audit_service import audit_service
 from services.ai.usage_tracking import begin_usage_tracking, finish_usage_tracking, format_model_label
@@ -115,11 +115,12 @@ async def chat(request: ChatRequest, authorization: Optional[str] = Header(defau
     successful AI response has a durable audit attempt.
     """
     try:
-        user = await require_chat_access(authorization)
+        user = await require_user(authorization)
         user_id = user["id"]
         safety = urgent_safety_reply(request.query, request.language)
         if safety:
             return ChatResponse(answer=safety, citations=[], context_used=False, flagged=False, latency_ms=0, audit_recorded=False, model_used="local-safety/no-llm")
+        await enforce_chat_quota(user_id)
         session_id = None
         if user_id and request.session_id:
             try:
