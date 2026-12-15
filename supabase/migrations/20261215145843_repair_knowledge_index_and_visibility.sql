@@ -401,4 +401,26 @@ GRANT EXECUTE ON FUNCTION public.match_knowledge_embeddings_local(vector, double
 GRANT EXECUTE ON FUNCTION public.keyword_search_chunks(text, integer) TO service_role;
 GRANT EXECUTE ON FUNCTION public.match_knowledge_chunks(vector, double precision, integer) TO service_role;
 
+-- Accurate indexing progress; no vectors or document contents leave this RPC.
+CREATE OR REPLACE FUNCTION public.knowledge_index_status(p_doc_ids uuid[])
+RETURNS TABLE(doc_id uuid,total_chunks bigint,indexed_chunks bigint,pending_jobs bigint,failed_jobs bigint,approved_chunks bigint)
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public,extensions AS $
+  WITH chunks AS (
+    SELECT c.id,c.doc_id::text AS document_id,c.publication_status,
+      c.fts_vector IS NOT NULL AND (
+        EXISTS(SELECT 1 FROM public.knowledge_embeddings_gemini e WHERE e.chunk_id=c.id AND e.content_hash=c.content_hash AND e.embedding_space_id='gemini-embedding-2-v1' AND vector_dims(e.embedding)=3072)
+        OR EXISTS(SELECT 1 FROM public.knowledge_embeddings_local e WHERE e.chunk_id=c.id AND e.content_hash=c.content_hash AND e.embedding_space_id='all-minilm-l6-v2-v1' AND vector_dims(e.embedding)=384)
+      ) AS indexed
+    FROM public.knowledge_chunks c WHERE c.doc_id::text IN (SELECT x::text FROM unnest(p_doc_ids) x)
+  )
+  SELECT d.id,count(c.id),count(c.id) FILTER(WHERE c.indexed),
+    (SELECT count(*) FROM public.ingestion_jobs j WHERE j.document_id=d.id AND j.status IN ('PENDING','PROCESSING','RETRY_PENDING')),
+    (SELECT count(*) FROM public.ingestion_jobs j WHERE j.document_id=d.id AND j.status='DEAD_LETTER'),
+    count(c.id) FILTER(WHERE c.publication_status='approved')
+  FROM public.knowledge_docs d LEFT JOIN chunks c ON c.document_id=d.id::text
+  WHERE d.id=ANY(p_doc_ids) GROUP BY d.id;
+$;
+REVOKE ALL ON FUNCTION public.knowledge_index_status(uuid[]) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.knowledge_index_status(uuid[]) TO service_role;
+
 COMMIT;
