@@ -33,7 +33,9 @@ function validateId(id: string) {
 }
 
 const LEGACY_FIELDS = "id,title,source_type,audience,status,created_at";
-const MODERN_FIELDS = LEGACY_FIELDS + ",description,source_reference,revision_of,extracted_text";
+const MODERN_FIELDS = "id,title,source_type,audience,status,created_at,description,source_reference,revision_of,extracted_text";
+type LegacyKnowledgeRow = {id:string;title:string;source_type:string;audience:Audience;status:string;created_at:string};
+type KnowledgeRow = LegacyKnowledgeRow & {description:string|null;source_reference:string|null;revision_of:string|null;extracted_text:string|null};
 function missingKnowledgeSchema(error: {code?: string; message?: string} | null) {
   return !!error && ["42703", "PGRST204"].includes(error.code || "") &&
     /description|source_reference|revision_of|extracted_text/.test(error.message || "");
@@ -52,12 +54,12 @@ async function readDoc(access: Awaited<ReturnType<typeof authorize>>, id: string
   validateId(id);
   const result = await access.admin.from("knowledge_docs")
     .select(MODERN_FIELDS).eq("id", id).maybeSingle();
-  let data = result.data;
+  let data = result.data as unknown as KnowledgeRow | null;
   let error = result.error;
   if (allowLegacy && missingKnowledgeSchema(error)) {
     const legacy = await access.admin.from("knowledge_docs").select(LEGACY_FIELDS).eq("id", id).maybeSingle();
     error = legacy.error;
-    data = legacy.data ? {...legacy.data, description:null, source_reference:null, revision_of:null, extracted_text:null} : null;
+    data = legacy.data ? {...(legacy.data as LegacyKnowledgeRow), description:null, source_reference:null, revision_of:null, extracted_text:null} : null;
   }
   if (error || !data || !["public", "staff", "admin"].includes(data.audience) || (data.audience === "admin" && !access.canReadAdmin)) {
     throw new Error("Document not found or not permitted.");
@@ -73,13 +75,13 @@ export async function listKnowledgeDocuments() {
     return query;
   };
   const modern = await readList(MODERN_FIELDS);
-  let docs = modern.data ?? [];
+  let docs = (modern.data ?? []) as unknown as KnowledgeRow[];
   let migrationReady = true;
   if (modern.error) {
     if (!missingKnowledgeSchema(modern.error)) throw new Error("Knowledge documents could not be loaded.");
     const legacy = await readList(LEGACY_FIELDS);
     if (legacy.error) throw new Error("Knowledge documents could not be loaded.");
-    docs = (legacy.data ?? []).map(doc => ({...doc,description:null,source_reference:null,revision_of:null,extracted_text:null}));
+    docs = ((legacy.data ?? []) as unknown as LegacyKnowledgeRow[]).map(doc => ({...doc,description:null,source_reference:null,revision_of:null,extracted_text:null}));
     migrationReady = false;
   }
   // Never infer publication or index readiness from legacy active status.

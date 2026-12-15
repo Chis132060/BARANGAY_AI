@@ -275,10 +275,10 @@ export default function KnowledgePage() {
       {/* Stats row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[
-          { label: "Total Docs", value: stats.total, icon: FileText, color: "text-blue-600 bg-blue-50" },
-          { label: "Active Docs", value: stats.active, icon: CheckCircle, color: "text-green-600 bg-green-50" },
-          { label: "Flagged Queries", value: stats.flagged, icon: AlertTriangle, color: "text-red-600 bg-red-50" },
-          { label: "Avg Latency", value: `${stats.avgLatency}ms`, icon: BarChart2, color: "text-purple-600 bg-purple-50" },
+          { label: "Total Docs", value: listError || refreshing ? "—" : stats.total, icon: FileText, color: "text-blue-600 bg-blue-50" },
+          { label: "Active Docs", value: listError || refreshing ? "—" : stats.active, icon: CheckCircle, color: "text-green-600 bg-green-50" },
+          { label: "Flagged Queries", value: auditError || auditLoading ? "—" : stats.flagged, icon: AlertTriangle, color: "text-red-600 bg-red-50" },
+          { label: "Avg Latency", value: auditError || auditLoading ? "—" : `${stats.avgLatency}ms`, icon: BarChart2, color: "text-purple-600 bg-purple-50" },
         ].map(({ label, value, icon: Icon, color }) => (
           <div key={label} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 flex items-center gap-3">
             <div className={`h-10 w-10 rounded-xl flex items-center justify-center ${color}`}>
