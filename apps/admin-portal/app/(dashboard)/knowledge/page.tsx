@@ -4,9 +4,10 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   Upload, FileText, CheckCircle, Clock, Archive,
   Trash2, RefreshCw, Eye, AlertTriangle, BookOpen,
-  BarChart2, X, Pencil,
+  BarChart2, X, Pencil, Download,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { createKnowledgeWord } from "./word-export";
 import { listKnowledgeDocuments, viewKnowledgeDocument, saveKnowledgeDraft, setKnowledgeDocumentStatus, retryKnowledgeIndex } from "./actions";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -63,6 +64,8 @@ export default function KnowledgePage() {
   const [revisionOf, setRevisionOf] = useState<string | undefined>();
   const [viewing, setViewing] = useState<Awaited<ReturnType<typeof viewKnowledgeDocument>> | null>(null);
   const [openingDoc, setOpeningDoc] = useState<string | null>(null);
+  const [exportError, setExportError] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [statusBusy, setStatusBusy] = useState<string | null>(null);
   const [auditLoading, setAuditLoading] = useState(true);
   const [auditError, setAuditError] = useState("");
@@ -168,7 +171,7 @@ export default function KnowledgePage() {
 
   const openDocument = async (id: string, edit: boolean) => {
     if (edit && !migrationReady) return;
-    setOpeningDoc(id); setUploadError(""); setUploadSuccess("");
+    setOpeningDoc(id); setUploadError(""); setUploadSuccess(""); setExportError("");
     try {
       const doc = await viewKnowledgeDocument(id);
       if (!edit) { setViewing(doc); return; }
@@ -186,6 +189,21 @@ export default function KnowledgePage() {
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : "Could not open document.");
     } finally { setOpeningDoc(null); }
+  };
+
+  const downloadWord = async () => {
+    if (!viewing?.text || exporting) return;
+    setExportError(""); setExporting(true);
+    try {
+      const data = await createKnowledgeWord(viewing);
+      const url = URL.createObjectURL(new Blob([data], {type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = (viewing.title.replace(/[^\p{L}\p{N} ._-]/gu,"_").slice(0,100) || "knowledge") + ".docx";
+      document.body.appendChild(anchor); anchor.click(); anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setExportError("The Word copy could not be generated. Please retry."); }
+    finally { setExporting(false); }
   };
 
   const handleUpload = async (e: React.FormEvent) => {
@@ -576,7 +594,12 @@ export default function KnowledgePage() {
             {viewing.description && <p className="mt-3 text-sm">{viewing.description}</p>}
             {viewing.source_reference && <p className="mt-2 text-xs break-all">Source: {viewing.source_reference}</p>}
             <pre className="mt-4 whitespace-pre-wrap break-words rounded-xl bg-gray-50 p-4 text-sm">{viewing.text || "No indexed text is available for this document."}</pre>
-            <button type="button" onClick={() => openDocument(viewing.id, true)} disabled={openingDoc !== null} className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-white text-sm">Edit as Draft Revision</button>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+               <button type="button" onClick={downloadWord} disabled={exporting || !viewing.text} className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50"><Download className="h-4 w-4"/>{exporting?"Preparing…":"Download editable Word (.docx)"}</button>
+               <button type="button" onClick={() => openDocument(viewing.id, true)} disabled={!migrationReady || openingDoc !== null} className="rounded-lg bg-blue-600 px-4 py-2 text-white text-sm disabled:opacity-50">Edit as Draft Revision</button>
+             </div>
+             {!migrationReady && <p className="mt-2 text-xs text-gray-600">You can edit the downloaded Word copy locally. Saving a new indexed revision requires the database upgrade.</p>}
+             {exportError && <p role="alert" className="mt-2 text-sm text-red-600">{exportError}</p>}
           </div>
         </div>
       )}
