@@ -7,7 +7,7 @@ import { checkUserPermission } from "../administration/rbac-actions";
 type Audience = "public" | "staff" | "admin";
 type SourceType = "txt" | "md" | "manual" | "pdf" | "docx";
 type Action = "canView" | "canCreate" | "canEdit" | "canApprove";
-type DraftInput = { title: string; audience: Audience; sourceType: SourceType; text: string; revisionOf?: string };
+type DraftInput = { title: string; audience: Audience; sourceType: SourceType; text: string; description?: string; sourceReference?: string; revisionOf?: string };
 
 async function authorize(action: Action) {
   const session = createClient();
@@ -35,7 +35,7 @@ function validateId(id: string) {
 async function readDoc(access: Awaited<ReturnType<typeof authorize>>, id: string) {
   validateId(id);
   const { data, error } = await access.admin.from("knowledge_docs")
-    .select("id,title,source_type,audience,status,created_at").eq("id", id).maybeSingle();
+    .select("id,title,source_type,audience,status,created_at,description,source_reference,revision_of,extracted_text").eq("id", id).maybeSingle();
   if (error || !data || (data.audience === "admin" && !access.canReadAdmin)) {
     throw new Error("Document not found or not permitted.");
   }
@@ -45,12 +45,22 @@ async function readDoc(access: Awaited<ReturnType<typeof authorize>>, id: string
 export async function listKnowledgeDocuments() {
   const access = await authorize("canView");
   let query = access.admin.from("knowledge_docs")
-    .select("id,title,source_type,audience,status,created_at")
+    .select("id,title,source_type,audience,status,created_at,description,source_reference,revision_of")
     .order("created_at", { ascending: false });
   if (!access.canReadAdmin) query = query.in("audience", ["public", "staff"]);
   const { data, error } = await query;
   if (error) throw new Error("Knowledge documents could not be loaded.");
-  return data ?? [];
+  const docs = data ?? [];
+  if (!docs.length) return [];
+  const states: Array<{doc_id:string;total_chunks:number;indexed_chunks:number;pending_jobs:number;failed_jobs:number;approved_chunks:number}> = [];
+  for (let i = 0; i < docs.length; i += 50) {
+    const { data: status, error: statusError } = await access.admin.rpc("knowledge_index_status", {
+      p_doc_ids: docs.slice(i,i+50).map(doc=>doc.id),
+    });
+    if (statusError) throw new Error("Index status unavailable. Verify the knowledge migration.");
+    states.push(...(status ?? []));
+  }
+  return docs.map(doc => ({...doc,index:states.find(s=>s.doc_id===doc.id) ?? null}));
 }
 
 export async function viewKnowledgeDocument(id: string) {
@@ -76,7 +86,7 @@ export async function viewKnowledgeDocument(id: string) {
     while (overlap >= 16 && !text.endsWith(next.slice(0, overlap))) overlap--;
     text += overlap >= 16 ? next.slice(overlap) : "\n\n" + next;
   }
-  return { ...doc, text, chunkCount: chunks.length };
+  return { ...doc, text: typeof doc.extracted_text === "string" ? doc.extracted_text : text, reconstructed: typeof doc.extracted_text !== "string", chunkCount: chunks.length };
 }
 
 export async function saveKnowledgeDraft(input: DraftInput) {
@@ -88,6 +98,9 @@ export async function saveKnowledgeDraft(input: DraftInput) {
   }
   const title = input.title.trim();
   const text = input.text.trim();
+  const description = typeof input.description === "string" ? input.description.trim() : "";
+  const sourceReference = typeof input.sourceReference === "string" ? input.sourceReference.trim() : "";
+  if (description.length > 2000 || sourceReference.length > 1000) throw new Error("Description or source reference exceeds the limit.");
   if (!title || title.length > 180 || !text || text.length > 150000) {
     throw new Error("Provide a title (up to 180 characters) and readable text (up to 150,000 characters).");
   }
@@ -104,7 +117,8 @@ export async function saveKnowledgeDraft(input: DraftInput) {
   if (!session?.access_token) throw new Error("Sign in again to upload a document.");
   const { data: doc, error } = await access.admin.from("knowledge_docs").insert({
     title, source_type: input.sourceType, audience: input.audience, status: "draft",
-    uploaded_by: access.user.id,
+    uploaded_by: access.user.id, description: description || null, source_reference: sourceReference || null,
+    revision_of: input.revisionOf || null,
   }).select("id").single();
   if (error || !doc) throw new Error("Could not create the draft document.");
   try {
@@ -127,7 +141,7 @@ export async function saveKnowledgeDraft(input: DraftInput) {
   } catch (error) {
     // Keep the new draft private. Never overwrite or archive the previous
     // published revision on a failed ingestion. Do not claim embeddings exist.
-    console.error("Knowledge draft indexing failed", { docId: doc.id, error });
+    console.error("Knowledge draft indexing failed", { docId: doc.id, type: error instanceof Error ? error.name : "unknown" });
     throw new Error("Indexing failed. The new document remains a private draft; the previous version is unchanged.");
   }
 }
@@ -135,28 +149,28 @@ export async function saveKnowledgeDraft(input: DraftInput) {
 export async function setKnowledgeDocumentStatus(id: string, status: "active" | "archived", reviewed: boolean) {
   const access = await authorize("canApprove");
   const doc = await readDoc(access, id);
+  // A revision may not archive an admin-only original unless the approver can see it.
+  if (doc.revision_of) await readDoc(access, doc.revision_of);
   if (status !== "active" && status !== "archived") throw new Error("Invalid document status.");
   if (status === "active" && reviewed !== true) throw new Error("Review the original document before activation.");
-  if (status === "active") {
-    const { count, error } = await access.admin.from("knowledge_chunks")
-      .select("id", { count: "exact", head: true }).eq("doc_id", id);
-    if (error || !count) throw new Error("This draft has no indexed text. Upload a corrected revision first.");
-    // The database's reviewed chunk publication columns are required. Never
-    // silently fall back to an unfiltered legacy retrieval implementation.
-    const { error: publishError } = await access.admin.from("knowledge_chunks")
-      .update({ publication_status: "approved", audience: doc.audience === "public" ? "public" : "staff" })
-      .eq("doc_id", id);
-    if (publishError) throw new Error("The knowledge publication schema is not ready. The document was not activated.");
-  } else {
-    // Hide the parent before updating its chunks; retrieval must also check
-    // parent status. Archive is safe even if the legacy schema is present.
-    const { error } = await access.admin.from("knowledge_docs").update({ status: "archived" }).eq("id", id);
-    if (error) throw new Error("Could not archive document.");
-    const { error: chunkError } = await access.admin.from("knowledge_chunks")
-      .update({ publication_status: "archived" }).eq("doc_id", id);
-    if (chunkError) console.warn("Archived parent; chunk publication update unavailable.");
-    return;
+  const { error } = await access.admin.rpc("set_knowledge_publication", {p_doc_id:id,p_status:status});
+  if (error) {
+    if (error.message.includes("Indexing is incomplete")) throw new Error("Indexing is incomplete. Retry indexing before activation.");
+    if (error.message.includes("active")) throw new Error("Another revision is active. Review the revision history before restoring.");
+    throw new Error("Could not change publication status. No partial publication change was made.");
   }
-  const { error } = await access.admin.from("knowledge_docs").update({ status }).eq("id", id);
-  if (error) throw new Error("Could not activate document.");
+}
+
+export async function retryKnowledgeIndex(id: string) {
+  const access = await authorize("canEdit");
+  await readDoc(access,id);
+  const base = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "");
+  if (!base || (process.env.NODE_ENV === "production" && !base.startsWith("https://"))) throw new Error("Knowledge indexing service is not configured.");
+  const {data:{session}} = await access.session.auth.getSession();
+  if (!session?.access_token) throw new Error("Sign in again to retry indexing.");
+  const response = await fetch(base + "/api/v1/ingest/" + id + "/retry", {
+    method:"POST",headers:{Authorization:"Bearer "+session.access_token},signal:AbortSignal.timeout(45000),cache:"no-store",
+  });
+  if (!response.ok) throw new Error("Indexing retry was not accepted. Check the service or upload the missing text as a new draft.");
+  return {success:true};
 }
