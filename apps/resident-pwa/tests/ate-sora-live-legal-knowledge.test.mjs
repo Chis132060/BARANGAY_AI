@@ -220,3 +220,25 @@ test("Admin policies show both review-only source summaries and published code r
   assert.match(page, /NOT THE ORIGINAL SIGNED FULL TEXT/);
   assert.doesNotMatch(page, /const (?:CITY_ORDINANCES|BARANGAY_ORDINANCES)\s*=/);
 });
+
+test("explicit Republic Act identifiers use only exact published national-law matches", async () => {
+  const jobseeker = { ...nationalLaw,
+    title: "RA 11261 — First Time Jobseekers Assistance Act",
+    summary: "Qualified first-time jobseekers may obtain certain government documents without fees subject to the law.",
+    keywords: ["jobseeker"], source_url: "https://www.officialgazette.gov.ph/example" };
+  const unrelated = { ...nationalLaw, title: "RA 112610 — Unrelated reference" };
+  const db = fakeDb({ verified_legal_sources: { data: [nationalLaw, unrelated, jobseeker], error: null } });
+  for (const question of ["What is RA 11261?", "Ano ang R.A. 11261?", "Unsa ang Republic Act No. 11261?"]) {
+    assert.equal(isPolicyQuestion(question), true);
+    const result = await getVerifiedPolicyAnswer(db, question, "en");
+    assert.equal(result.context_used, true);
+    assert.equal(result.flagged, false);
+    assert.match(result.answer, /First Time Jobseekers Assistance Act/);
+    assert.equal(result.citations.length, 1);
+    assert.doesNotMatch(result.answer, /RA 9262|RA 112610/);
+  }
+  const missing = await getVerifiedPolicyAnswer(db, "What is RA 99999?", "en");
+  assert.equal(missing.context_used, false);
+  assert.equal(missing.flagged, true);
+  assert.equal(missing.citations.length, 0);
+});
