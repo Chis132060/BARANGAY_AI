@@ -67,27 +67,10 @@ export function checkPermissions(
 ): PermissionSet {
   if (!role) return DEFAULT_DENY;
 
-  // Super Admin has unrestricted access to everything
-  if (role === "Super Admin") {
-    return {
-      canView: true,
-      canCreate: true,
-      canEdit: true,
-      canDelete: true,
-      canApprove: true,
-    };
-  }
-
-  // Use provided permissions map (from auth context) or cached
-  const permsMap = permissions || cachedPermissions;
-  if (!permsMap || Object.keys(permsMap).length === 0) {
-    return DEFAULT_DENY;
-  }
-
-  // Super Admin wildcard
-  if (permsMap["*"]) return permsMap["*"];
-
-  return permsMap[module] || DEFAULT_DENY;
+  const permsMap = permissions || cachedPermissions || {};
+  const allowed = (action: keyof PermissionSet) =>
+    permsMap["*"]?.[action] === true || permsMap[module]?.[action] === true;
+  return { canView: allowed("canView"), canCreate: allowed("canCreate"), canEdit: allowed("canEdit"), canDelete: allowed("canDelete"), canApprove: allowed("canApprove") };
 }
 
 /**

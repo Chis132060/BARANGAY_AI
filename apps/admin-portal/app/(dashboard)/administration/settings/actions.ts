@@ -200,7 +200,7 @@ export async function createConfigurableServiceAction(input: {
 }): Promise<ConfigurableServiceItem> {
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user || !(await checkUserPermission(user.id, "administration", "canEdit"))) {
+  if (!user || !(await checkUserPermission(user.id, "administration", "canCreate"))) {
     throw new Error("Insufficient permissions to create barangay services.");
   }
 

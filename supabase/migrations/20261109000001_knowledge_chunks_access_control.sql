@@ -114,14 +114,16 @@ BEGIN
         c.content,
         c.trust_level::text,
         c.source_type::text,
-        d.source_url,
+        d.file_url AS source_url,
         1 - (e.embedding <=> query_embedding) AS similarity
     FROM public.knowledge_embeddings_gemini e
     JOIN public.knowledge_chunks c ON e.chunk_id = c.id
-    JOIN public.knowledge_docs d ON d.id::text = c.doc_id::text
+    JOIN public.knowledge_docs d ON d.id = c.doc_id
     WHERE
         1 - (e.embedding <=> query_embedding) > match_threshold
         AND (array_length(filter_trust_level, 1) IS NULL OR c.trust_level::text = ANY(filter_trust_level))
+        AND d.status = 'active'
+        AND d.audience = 'public'
         AND c.audience = 'public'
         AND c.publication_status = 'approved'
         AND (c.effective_from IS NULL OR c.effective_from <= now())
@@ -160,14 +162,16 @@ BEGIN
         c.content,
         c.trust_level::text,
         c.source_type::text,
-        d.source_url,
+        d.file_url AS source_url,
         1 - (e.embedding <=> query_embedding) AS similarity
     FROM public.knowledge_embeddings_local e
     JOIN public.knowledge_chunks c ON e.chunk_id = c.id
-    JOIN public.knowledge_docs d ON d.id::text = c.doc_id::text
+    JOIN public.knowledge_docs d ON d.id = c.doc_id
     WHERE
         1 - (e.embedding <=> query_embedding) > match_threshold
         AND (array_length(filter_trust_level, 1) IS NULL OR c.trust_level::text = ANY(filter_trust_level))
+        AND d.status = 'active'
+        AND d.audience = 'public'
         AND c.audience = 'public'
         AND c.publication_status = 'approved'
         AND (c.effective_from IS NULL OR c.effective_from <= now())
@@ -198,7 +202,7 @@ SET search_path = pg_catalog, public
 AS $$
     SELECT
         c.id,
-        c.doc_id,
+        c.doc_id::text AS doc_id,
         c.chunk_index,
         c.content,
         c.metadata,
@@ -208,7 +212,10 @@ AS $$
         c.published_at,
         ts_rank(c.fts_vector, websearch_to_tsquery('english', search_term)) AS rank
     FROM public.knowledge_chunks c
+    JOIN public.knowledge_docs d ON d.id = c.doc_id
     WHERE c.fts_vector @@ websearch_to_tsquery('english', search_term)
+      AND d.status = 'active'
+      AND d.audience = 'public'
       AND c.audience = 'public'
       AND c.publication_status = 'approved'
       AND (c.effective_from IS NULL OR c.effective_from <= now())
@@ -242,7 +249,7 @@ SET search_path = pg_catalog, public
 AS $$
     SELECT
         c.id,
-        c.doc_id,
+        c.doc_id::text AS doc_id,
         c.chunk_index,
         c.content,
         c.metadata,
@@ -252,8 +259,11 @@ AS $$
         c.published_at,
         1 - (c.embedding <=> query_embedding) AS similarity
     FROM public.knowledge_chunks c
+    JOIN public.knowledge_docs d ON d.id = c.doc_id
     WHERE c.embedding IS NOT NULL
       AND 1 - (c.embedding <=> query_embedding) > match_threshold
+      AND d.status = 'active'
+      AND d.audience = 'public'
       AND c.audience = 'public'
       AND c.publication_status = 'approved'
       AND (c.effective_from IS NULL OR c.effective_from <= now())

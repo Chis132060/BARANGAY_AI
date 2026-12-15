@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { checkUserPermission } from "./rbac-actions";
 
 export interface AuditLogItem {
   id: string;
@@ -15,6 +16,8 @@ export interface AuditLogItem {
 
 export async function fetchAuditLogs(): Promise<AuditLogItem[]> {
   const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !(await checkUserPermission(user.id, "administration", "canView"))) throw new Error("Unauthorized.");
 
   const { data, error } = await supabase
     .from("audit_logs")

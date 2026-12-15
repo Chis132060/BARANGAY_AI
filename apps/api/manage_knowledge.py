@@ -86,17 +86,26 @@ def main():
     elif args.source == "all":
         logger.info("Syncing all configured sources...")
         
-    if args.process_queue:
-        logger.info("Processing embedding queue...")
+    if args.reindex or args.process_queue:
         from services.ai.embeddings.queue import EmbeddingQueue
         from services.ai.embeddings import embedding_manager
         queue = EmbeddingQueue(embedding_manager)
-        queue.process_queue()
-        logger.info("Queue processing finished.")
-        
-    if args.reindex:
-        logger.info(f"Reindexing chunks for space {args.reindex} is not fully implemented yet, but jobs will be queued.")
-        # Future implementation would select chunks and add_jobs with the target space
+        if args.reindex:
+            queue._provider(args.reindex)
+            offset = 0
+            while True:
+                docs = queue.supabase.table("knowledge_docs").select("id").eq("status","active").eq("audience","public").order("id").range(offset,offset+99).execute().data or []
+                for doc in docs:
+                    chunks = queue.supabase.table("knowledge_chunks").select("id").eq("doc_id",doc["id"]).eq("publication_status","approved").eq("audience","public").is_("barangay_id","null").order("chunk_index").limit(200).execute().data or []
+                    if chunks:
+                        queue.add_jobs(doc["id"],chunks,target_space=args.reindex,retry_failed=True)
+                if len(docs)<100:
+                    break
+                offset += len(docs)
+            logger.info("Approved content queued for the requested embedding space.")
+        if args.process_queue:
+            queue.process_queue()
+            logger.info("Bounded embedding queue processing attempt finished; inspect job status.")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 "use client";
 
+import { useAuth } from "@/components/auth-provider";
+
 import { useState } from "react";
 import {
   Building,
@@ -36,6 +38,8 @@ interface SettingsClientProps {
 }
 
 export function SettingsClient({ initialSettings, initialServices }: SettingsClientProps) {
+  const { hasPermission } = useAuth();
+  const canCreate = hasPermission("administration", "canCreate");
   const [settings, setSettings] = useState<DocumentTemplateSettings>(initialSettings);
   const [services, setServices] = useState<ConfigurableServiceItem[]>(initialServices);
   const [saving, setSaving] = useState(false);
@@ -91,6 +95,7 @@ export function SettingsClient({ initialSettings, initialServices }: SettingsCli
 
   async function handleCreateService(e: React.FormEvent) {
     e.preventDefault();
+    if (!canCreate) return;
     setCreatingBusy(true);
     setSavedBanner(null);
     setErrorBanner(null);
@@ -372,6 +377,7 @@ export function SettingsClient({ initialSettings, initialServices }: SettingsCli
           </div>
           <button
             type="button"
+            disabled={!canCreate}
             onClick={() => setCreatingNew((v) => !v)}
             className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-blue-700"
           >
@@ -380,7 +386,7 @@ export function SettingsClient({ initialSettings, initialServices }: SettingsCli
           </button>
         </div>
 
-        {creatingNew && (
+        {canCreate && creatingNew && (
           <form onSubmit={handleCreateService} className="rounded-2xl border border-blue-200 bg-blue-50/40 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-blue-950">Create New Service or Certificate</h3>

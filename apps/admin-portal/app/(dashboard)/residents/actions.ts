@@ -352,18 +352,21 @@ export async function approveResident(residentId: string): Promise<{ success: bo
     throw new Error("Resident email does not match the linked authentication account.");
   }
 
-  const { data: updatedResident, error } = await supabase
-    .from("residents")
-    .update({ verification_status: "Verified" })
-    .eq("id", residentId)
-    .eq("verification_status", target.verification_status)
-    .eq("user_id", target.user_id)
-    .not("user_id", "is", null)
-    .select("id, verification_status")
-    .maybeSingle();
-
-  if (error) throw new Error(error.message);
-  if (!updatedResident) throw new Error("Resident approval did not update a record. Check the resident ID and RLS permissions.");
+  // Verified accounts may need Auth recovery, but only Pending records transition.
+  if (target.verification_status === "Pending") {
+    const { data: updatedResident, error } = await supabase
+      .from("residents")
+      .update({ verification_status: "Verified" })
+      .eq("id", residentId)
+      .eq("verification_status", "Pending")
+      .eq("user_id", target.user_id)
+      .not("user_id", "is", null)
+      .select("id, verification_status")
+      .maybeSingle();
+  
+    if (error) throw new Error(error.message);
+    if (!updatedResident) throw new Error("Resident approval did not update a record. Check the resident ID and RLS permissions.");
+  }
 
   // Do not report approval success unless Auth activation is confirmed.
   try {
@@ -444,13 +447,14 @@ export async function rejectResident(residentId: string, reason?: string): Promi
     rejection_reason: reason.trim(),
   };
 
-  if (!target || target.user_id === user.id) throw new Error("Cannot review your own account or an unknown resident");
+  if (!target?.user_id || target.user_id === user.id) throw new Error("Cannot review your own account or an unknown resident");
 
   const { data: updatedResident, error } = await supabase
     .from("residents")
     .update(updateData)
     .eq("id", residentId)
     .eq("verification_status", "Pending")
+    .eq("user_id", target.user_id)
     .not("user_id", "is", null)
     .select("id, verification_status")
     .maybeSingle();

@@ -31,7 +31,7 @@ class ContextValidator:
         }
 
         for chunk in chunks:
-            semantic_score = chunk.get("similarity", 0.0)
+            semantic_score = chunk.get("similarity") or 0.0
             trust_level = chunk.get("trust_level", "GENERAL")
             trust_score = trust_weights.get(trust_level, 0.5)
             
@@ -42,7 +42,15 @@ class ContextValidator:
             # Store calculated score for ranking
             chunk["final_score"] = final_score
             
-            if final_score >= self.min_relevance_score:
+            # Keyword evidence is not a cosine similarity. A verified exact
+            # full-text match may qualify independently of the vector threshold;
+            # the retrieval RPC already enforces publication and audience.
+            lexical_eligible = (
+                chunk.get("lexical_match") is True
+                and float(chunk.get("rank") or 0) > 0
+                and trust_score >= 0.5
+            )
+            if final_score >= self.min_relevance_score or lexical_eligible:
                 valid_chunks.append(chunk)
             else:
                 logger.debug(f"Chunk {chunk.get('id')} rejected. Score: {final_score:.2f} < {self.min_relevance_score}")

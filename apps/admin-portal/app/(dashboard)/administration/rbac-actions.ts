@@ -45,6 +45,16 @@ export interface SystemUser {
   role?: { name: string };
 }
 
+async function requireIdentitySuperAdmin(): Promise<void> {
+  const supabase = createClient();
+  const { data: { user }, error } = await supabase.auth.getUser();
+  if (error || !user) throw new Error("Unauthorized.");
+  const { data: account, error: accountError } = await supabase.from("users")
+    .select("role:roles(name)").eq("id", user.id).maybeSingle();
+  const role = Array.isArray(account?.role) ? account.role[0] : account?.role;
+  if (accountError || role?.name !== "Super Admin") throw new Error("Super Admin required for access management.");
+}
+
 // ─── Role CRUD ──────────────────────────────────────────────────────────────
 
 export async function fetchRoles(): Promise<RoleRecord[]> {
@@ -60,6 +70,8 @@ export async function fetchRoles(): Promise<RoleRecord[]> {
 
 export async function fetchRolesWithPermissions(): Promise<RoleWithPermissions[]> {
   const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !(await checkUserPermission(user.id, "administration", "canView"))) throw new Error("Unauthorized.");
 
   const { data: roles, error: rolesErr } = await supabase
     .from("roles")
@@ -102,6 +114,7 @@ export async function fetchRolesWithPermissions(): Promise<RoleWithPermissions[]
 }
 
 export async function createRole(name: string): Promise<RoleRecord> {
+  await requireIdentitySuperAdmin();
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || !(await checkUserPermission(user.id, "administration", "canCreate"))) throw new Error("Unauthorized.");
@@ -120,6 +133,7 @@ export async function createRole(name: string): Promise<RoleRecord> {
 }
 
 export async function updateRole(id: string, name: string): Promise<void> {
+  await requireIdentitySuperAdmin();
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || !(await checkUserPermission(user.id, "administration", "canEdit"))) throw new Error("Unauthorized.");
@@ -133,6 +147,7 @@ export async function updateRole(id: string, name: string): Promise<void> {
 }
 
 export async function deleteRole(id: string): Promise<void> {
+  await requireIdentitySuperAdmin();
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || !(await checkUserPermission(user.id, "administration", "canDelete"))) throw new Error("Unauthorized.");
@@ -158,6 +173,7 @@ export async function fetchPermissionsByRole(roleId: string): Promise<Permission
 }
 
 export async function upsertPermissions(roleId: string, permissions: Omit<PermissionRecord, "id" | "role_id">[]): Promise<void> {
+  await requireIdentitySuperAdmin();
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || !(await checkUserPermission(user.id, "administration", "canEdit"))) throw new Error("Unauthorized.");
@@ -221,6 +237,8 @@ export async function fetchSystemUsers(): Promise<SystemUser[]> {
 
 export async function fetchSystemUser(id: string): Promise<SystemUser | null> {
   const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || (user.id !== id && !(await checkUserPermission(user.id, "administration", "canView")))) return null;
   const { data, error } = await supabase
     .from("users")
     .select(`
@@ -243,6 +261,7 @@ export async function updateSystemUser(id: string, updates: { name?: string; ema
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || !(await checkUserPermission(user.id, "administration", "canEdit"))) throw new Error("Unauthorized.");
+  if (updates.role_id !== undefined) await requireIdentitySuperAdmin();
   // Profile email is not the Auth email. Never let the admin UI desynchronize them.
   if (updates.email !== undefined) {
     throw new Error("Email changes must use the authenticated account email-change flow.");
@@ -266,6 +285,7 @@ export async function deleteSystemUser(id: string): Promise<void> {
 }
 
 export async function resetUserPassword(targetUserId: string, newPassword: string): Promise<void> {
+  await requireIdentitySuperAdmin();
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user || !(await checkUserPermission(user.id, "administration", "canEdit"))) {
@@ -343,21 +363,15 @@ export async function checkUserPermission(
   action: keyof PermissionSet
 ): Promise<boolean> {
   const supabase = createClient();
-  const { data: user, error } = await supabase
-    .from("users")
-    .select("role_id, role:roles(name)")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (error || !user?.role_id) return false;
-  const roleName = (user as any)?.role?.name;
-  if (roleName === "Super Admin" || roleName === "Barangay Captain") return true;
-  if (!roleName) return false;
-
-  const perms = await getPermissionsForUser(userId);
-  // Super Admin wildcard
-  if (perms["*"]) return perms["*"][action] ?? false;
-  return perms[module]?.[action] ?? false;
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user || user.id !== userId) return false;
+  const actions: Record<keyof PermissionSet, string> = {
+    canView: "view", canCreate: "create", canEdit: "edit", canDelete: "delete", canApprove: "approve",
+  };
+  const { data, error } = await supabase.rpc("has_module_permission", {
+    p_module: module, p_action: actions[action],
+  });
+  return !error && data === true;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────

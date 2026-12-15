@@ -2,13 +2,27 @@
 
 import { useEffect } from "react";
 
-/** Clear production PWA workers left behind by earlier local builds only. */
+/** Register the production worker; clear stale production workers in dev. */
 export function ServiceWorkerCleanup() {
   useEffect(() => {
     // Keep the production service worker intact so offline support continues
     // to work. In development, an older production worker can serve stale JS
     // and leave the current React UI without working event handlers.
-    if (process.env.NODE_ENV !== "development" || !("serviceWorker" in navigator)) return;
+    if (!("serviceWorker" in navigator)) return;
+
+    if (process.env.NODE_ENV !== "development") {
+      // Browsers may reject registration or return no registration when
+      // policy blocks service workers. Native registration does not assume
+      // a waiting/active worker exists. Online workflows must still work.
+      void (async () => {
+        try {
+          await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+        } catch (error) {
+          console.warn("[SW] Offline support unavailable:", error);
+        }
+      })();
+      return;
+    }
 
     void navigator.serviceWorker.getRegistrations().then(async (registrations) => {
       if (!registrations.length) return;

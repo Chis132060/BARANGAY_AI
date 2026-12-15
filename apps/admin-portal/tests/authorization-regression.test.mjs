@@ -53,3 +53,37 @@ test("admin auth refresh preserves all cookie chunks and role lookup failures ke
   assert.ok(roleFailureBranch);
   assert.doesNotMatch(roleFailureBranch, /signOut/);
 });
+
+test("server permission checks bind the authenticated actor to database RBAC without Captain bypass", () => {
+  const guard = serverRbac.split("export async function checkUserPermission(")[1];
+  assert.match(guard, /user.id !== userId/);
+  assert.match(guard, /rpc\("has_module_permission"/);
+  assert.doesNotMatch(guard, /Barangay Captain/);
+  assert.match(serverRbac, /updates.role_id !== undefined\) await requireIdentitySuperAdmin/);
+  for (const action of ["createRole","updateRole","deleteRole","upsertPermissions","resetUserPassword"]) {
+    assert.match(serverRbac.split("export async function " + action + "(")[1].split("const supabase")[0], /await requireIdentitySuperAdmin/);
+  }
+});
+test("administration create controls honor create permission, not edit permission", () => {
+  const settings = read("../app/(dashboard)/administration/settings/actions.ts");
+  assert.match(settings.split("export async function createConfigurableServiceAction")[1], /"administration", "canCreate"/);
+  const policies = read("../app/(dashboard)/administration/policies/actions.ts");
+  assert.match(policies, /id \? "canEdit" : "canCreate"/);
+});
+
+test("admin role lookup fails closed without trusting mutable or stale metadata", () => {
+  assert.doesNotMatch(adminMiddleware, /(?:user_metadata|app_metadata)\?\.role/);
+  assert.match(adminMiddleware, /roleLookupFailed = true/);
+});
+test("communication labels resolve only names of rows visible under session RLS", () => {
+  const communication = read("../app/(dashboard)/communication/actions.ts");
+  const resolve = communication.split("async function resolveVisibleUserNames")[1].split("export async function fetchAnnouncements")[0];
+  assert.match(resolve, /\.select\("id,name"\)/);
+  assert.doesNotMatch(resolve, /email|role_id/);
+  for (const [action, field] of [["fetchAnnouncements","published_by"],["fetchTransactionLogs","user_id"]]) {
+    const section = communication.split("export async function " + action + "(")[1].split("export async function ")[0];
+    assert.match(section, /checkUserPermission\(user.id, "communication", "canView"\)/);
+    assert.ok(section.indexOf("checkUserPermission") < section.indexOf("resolveVisibleUserNames"));
+    assert.ok(section.includes("rows.map(row => row." + field + ")"));
+  }
+});

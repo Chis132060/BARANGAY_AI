@@ -1,5 +1,7 @@
 "use client";
 
+import { useAuth } from "@/components/auth-provider";
+
 import { AdminTable } from "@/components/ui/AdminTable";
 import { useEffect, useState } from "react";
 import { Plus, Edit2, Trash2, CheckCircle, BookOpen, AlertCircle, FileText } from "lucide-react";
@@ -8,6 +10,9 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
 export default function PoliciesPage() {
+  const { hasPermission } = useAuth();
+  const canCreate = hasPermission("administration", "canCreate");
+  const canEdit = hasPermission("administration", "canEdit");
   const [policies, setPolicies] = useState<BarangayPolicy[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -26,6 +31,7 @@ export default function PoliciesPage() {
   }
 
   const handleSave = async () => {
+    if (!(currentPolicy.id ? canEdit : canCreate)) return;
     if (!currentPolicy.title || !currentPolicy.content) return alert("Title and content required");
     setSaving(true);
     try {
@@ -40,6 +46,7 @@ export default function PoliciesPage() {
   };
 
   const openEditor = (policy?: BarangayPolicy) => {
+    if (!(policy ? canEdit : canCreate)) return;
     if (policy) {
       setCurrentPolicy(policy);
     } else {
@@ -58,6 +65,7 @@ export default function PoliciesPage() {
           </p>
         </div>
         <button
+          disabled={!canCreate}
           onClick={() => openEditor()}
           className="bg-primary hover:bg-primary/90 text-primary-foreground px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-all shadow-xs"
         >
@@ -112,6 +120,7 @@ export default function PoliciesPage() {
                     </td>
                     <td className="px-6 py-4 text-right space-x-2">
                       <button
+                        disabled={!canEdit}
                         onClick={() => openEditor(pol)}
                         className="p-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg transition-colors inline-flex"
                       >

@@ -119,11 +119,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   function hasPermission(module: string, action: keyof PermissionSet): boolean {
     if (!role) return false;
-    // Super Admin has unrestricted access to all modules and actions
-    if (role === "Super Admin") return true;
-    // Super Admin wildcard from permissions
-    if (permissions["*"]) return permissions["*"][action];
-    return permissions[module]?.[action] ?? false;
+    return permissions["*"]?.[action] === true || permissions[module]?.[action] === true;
   }
 
   async function signOut() {

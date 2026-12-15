@@ -133,7 +133,8 @@ test("mobile viewport supports iOS zoom, safe area and nonoverlaying navigation"
   const register = read("../app/(auth)/register/page.tsx");
   assert.match(root, /viewportFit: "cover"/);
   assert.doesNotMatch(root, /userScalable: false/);
-  assert.match(css, /--bottom-nav-height: calc\(66px \+ env\(safe-area-inset-bottom, 0px\)\)/);
+  assert.match(css, /--safe-area-bottom: env\(safe-area-inset-bottom, 0px\)/);
+  assert.match(css, /--bottom-nav-height: calc\(66px \+ var\(--safe-area-bottom\)\)/);
   assert.doesNotMatch(css, /body \{\s*padding-bottom: env\(safe-area-inset-bottom\)/);
   assert.match(requestPage, /mobile-sheet/);
   assert.match(requestPage, /break-all font-mono/);

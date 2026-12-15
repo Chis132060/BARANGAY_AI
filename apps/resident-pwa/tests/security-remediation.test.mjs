@@ -8,7 +8,11 @@ test("AI chat requires an authenticated user and bounds billable requests", () =
   const router = read("../../api/routers/rag_router.py");
   const auth = read("../../api/core/auth.py");
   assert.match(router, /query: str = Field\(\.\.\., min_length=1, max_length=4000\)/);
-  assert.match(router, /user = await require_chat_access\(authorization\)/);
+  const handler = router.slice(router.indexOf("async def chat("));
+  assert.match(handler, /user = await require_user\(authorization\)/);
+  assert.match(handler, /await enforce_chat_quota\(user_id\)/);
+  assert.ok(handler.indexOf("await require_user(authorization)") < handler.indexOf("safety = urgent_safety_reply"));
+  assert.ok(handler.indexOf("await enforce_chat_quota(user_id)") < handler.indexOf("rag_service.generate_response("));
   assert.match(auth, /CHAT_QUOTA_PER_MINUTE/);
   assert.match(auth, /Chat usage limit reached/);
 });

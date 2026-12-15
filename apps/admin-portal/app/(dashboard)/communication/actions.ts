@@ -43,8 +43,30 @@ export interface TransactionLogItem {
   };
 }
 
+// Resolve only names attached to rows the authenticated session has already
+// read. Do not grant staff broad access to the private identity table.
+async function resolveVisibleUserNames(ids: Array<string | null | undefined>): Promise<Map<string, string>> {
+  const uniqueIds = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+  const names = new Map<string, string>();
+  if (!uniqueIds.length) return names;
+  try {
+    const admin = createAdminClient();
+    for (let offset = 0; offset < uniqueIds.length; offset += 100) {
+      const { data, error } = await admin.from("users").select("id,name")
+        .in("id", uniqueIds.slice(offset, offset + 100));
+      if (error) throw error;
+      for (const row of data || []) if (row.name) names.set(row.id, row.name);
+    }
+  } catch {
+    console.warn("Unable to resolve communication record author names.");
+  }
+  return names;
+}
+
 export async function fetchAnnouncements(): Promise<AnnouncementItem[]> {
   const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !(await checkUserPermission(user.id, "communication", "canView"))) throw new Error("Unauthorized.");
   
   const { data, error } = await supabase
     .from("announcements")
@@ -56,9 +78,7 @@ export async function fetchAnnouncements(): Promise<AnnouncementItem[]> {
       status,
       published_date,
       image_url,
-      author:users (
-        name
-      )
+      published_by
     `)
     .order("published_date", { ascending: false, nullsFirst: false });
 
@@ -67,7 +87,12 @@ export async function fetchAnnouncements(): Promise<AnnouncementItem[]> {
     throw new Error(error.message);
   }
 
-  return (data || []) as any[] as AnnouncementItem[];
+  const rows = data || [];
+  const names = await resolveVisibleUserNames(rows.map(row => row.published_by));
+  return rows.map(({ published_by, ...row }) => {
+    const name = published_by ? names.get(published_by) : undefined;
+    return { ...row, author: name ? { name } : undefined } as AnnouncementItem;
+  });
 }
 
 export async function updateAnnouncementStatus(id: string, status: "Published" | "Archived") {
@@ -166,6 +191,8 @@ export async function fetchAppointments(): Promise<AppointmentItem[]> {
 
 export async function fetchTransactionLogs(): Promise<TransactionLogItem[]> {
   const supabase = createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user || !(await checkUserPermission(user.id, "communication", "canView"))) throw new Error("Unauthorized.");
 
   const { data, error } = await supabase
     .from("transactions")
@@ -175,9 +202,7 @@ export async function fetchTransactionLogs(): Promise<TransactionLogItem[]> {
       action,
       description,
       created_at,
-      operator:users (
-        name
-      )
+      user_id
     `);
 
   if (error) {
@@ -185,7 +210,12 @@ export async function fetchTransactionLogs(): Promise<TransactionLogItem[]> {
     throw new Error(error.message);
   }
 
-  return (data || []) as any[] as TransactionLogItem[];
+  const rows = data || [];
+  const names = await resolveVisibleUserNames(rows.map(row => row.user_id));
+  return rows.map(({ user_id, ...row }) => {
+    const name = user_id ? names.get(user_id) : undefined;
+    return { ...row, operator: name ? { name } : undefined } as TransactionLogItem;
+  });
 }
 
 

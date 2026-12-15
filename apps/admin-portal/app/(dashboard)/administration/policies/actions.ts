@@ -1,6 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
+import { checkUserPermission } from "../rbac-actions";
 
 export interface BarangayPolicy {
   id: string;
@@ -29,7 +30,7 @@ export async function savePolicy(id: string | null, title: string, content: stri
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
 
-  if (!user) throw new Error("Unauthorized");
+  if (!user || !(await checkUserPermission(user.id, "administration", id ? "canEdit" : "canCreate"))) throw new Error("Unauthorized");
 
   if (id) {
     const { error } = await supabase

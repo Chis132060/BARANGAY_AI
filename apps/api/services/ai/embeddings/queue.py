@@ -1,165 +1,143 @@
-import time
-import random
+"""Durable bounded embedding jobs. Published documents remain immutable."""
 import logging
-from typing import List, Dict, Any
+import math
+from datetime import datetime, timedelta, timezone
+from typing import List, Dict, Any, Optional
 from supabase import Client
 from .manager import EmbeddingProviderManager
-from .interfaces import EmbeddingRequest
 from services.supabase_service import get_supabase_client
+from core.config import settings
 
 logger = logging.getLogger(__name__)
+DIMENSIONS = {"gemini": 3072, "local": 384}
+
+
+def validate_embedding_batch(response, provider, count: int) -> None:
+    dim = DIMENSIONS.get(provider.name)
+    if dim is None or provider.dimension != dim or response.provider != provider.name or response.dimension != dim:
+        raise ValueError("Embedding provider or dimension mismatch")
+    if len(response.embeddings) != count:
+        raise ValueError("Embedding count mismatch")
+    for vector in response.embeddings:
+        if len(vector) != dim or any(not isinstance(v,(int,float)) or not math.isfinite(v) for v in vector) or not any(vector):
+            raise ValueError("Invalid embedding vector")
+
+
+def utc_now():
+    return datetime.now(timezone.utc).isoformat()
+
 
 class EmbeddingQueue:
     def __init__(self, manager: EmbeddingProviderManager):
         self.manager = manager
         self.supabase: Client = get_supabase_client()
         self.max_retries = 5
-        self.base_backoff = 2 # seconds
-        self.batch_size = 20
+        self.batch_size = 10
 
-    def add_jobs(self, document_id: str, chunks: List[Dict[str, Any]]):
-        """
-        Idempotently adds jobs for the given chunks to the queue.
-        By default, we queue them for the primary embedding provider's space.
-        """
-        primary_provider = self.manager.get_primary_provider()
-        space_id = primary_provider.space_id
-        provider_name = primary_provider.name
-        
-        for chunk in chunks:
-            chunk_id = chunk["id"]
-            # Check if job exists to maintain idempotency
-            existing = self.supabase.table("ingestion_jobs").select("job_id, status").eq("chunk_id", chunk_id).eq("embedding_space_id", space_id).execute()
-            
-            if not existing.data:
-                self.supabase.table("ingestion_jobs").insert({
-                    "document_id": document_id,
-                    "chunk_id": chunk_id,
-                    "embedding_space_id": space_id,
-                    "provider": provider_name,
-                    "status": "PENDING"
-                }).execute()
-
-    def process_queue(self):
-        """
-        Processes pending and retryable jobs in batches.
-        """
-        while True:
-            # Fetch pending jobs
-            jobs_res = self.supabase.table("ingestion_jobs") \
-                .select("job_id, chunk_id, embedding_space_id, provider, retry_count") \
-                .in_("status", ["PENDING", "RETRY_PENDING"]) \
-                .order("created_at") \
-                .limit(self.batch_size) \
-                .execute()
-                
-            jobs = jobs_res.data
-            if not jobs:
-                break # Queue empty
-                
-            self._process_batch(jobs)
-
-    def _process_batch(self, jobs: List[Dict[str, Any]]):
-        # Group jobs by space_id so we can batch embed them
-        spaces = {}
-        for job in jobs:
-            space = job["embedding_space_id"]
-            if space not in spaces:
-                spaces[space] = []
-            spaces[space].append(job)
-            
-            # Mark processing
-            self.supabase.table("ingestion_jobs").update({
-                "status": "PROCESSING",
-                "started_at": "now()"
-            }).eq("job_id", job["job_id"]).execute()
-
-        for space_id, batch_jobs in spaces.items():
-            self._execute_embedding(space_id, batch_jobs)
-
-    def _execute_embedding(self, space_id: str, jobs: List[Dict[str, Any]]):
-        chunk_ids = [job["chunk_id"] for job in jobs]
-        
-        # Fetch actual text content for the chunks
-        chunks_res = self.supabase.table("knowledge_chunks").select("id, content, content_hash").in_("id", chunk_ids).execute()
-        chunk_map = {c["id"]: c for c in chunks_res.data}
-        
-        texts_to_embed = []
-        valid_jobs = []
-        for job in jobs:
-            cid = job["chunk_id"]
-            if cid in chunk_map:
-                texts_to_embed.append(chunk_map[cid]["content"])
-                valid_jobs.append(job)
-            else:
-                self._mark_failed(job["job_id"], "Chunk deleted or missing")
-                
-        if not valid_jobs:
-            return
-
+    def _provider(self, target_space=None):
+        if target_space:
+            provider = next((p for p in self.manager.providers.values() if p.space_id == target_space), None)
+            if provider is None:
+                raise ValueError("Unknown embedding space")
+            return provider
         try:
-            # Generate embeddings
-            response = self.manager.embed_for_space(texts_to_embed, space_id)
-            
-            # Insert successfully
-            self._store_embeddings(response, valid_jobs, chunk_map)
-            
-        except Exception as e:
-            error_msg = str(e)
-            logger.error(f"Embedding failed for space {space_id}: {error_msg}")
-            self._handle_failure(valid_jobs, error_msg)
+            return self.manager.get_primary_provider()
+        except RuntimeError:
+            provider = self.manager.get_provider(settings.EMBEDDING_PROVIDER_PRIMARY)
+            if provider is None:
+                raise
+            return provider
 
-    def _store_embeddings(self, response, jobs, chunk_map):
-        table_name = f"knowledge_embeddings_{response.provider}"
-        
-        for idx, job in enumerate(jobs):
-            chunk_data = chunk_map[job["chunk_id"]]
-            
-            # Check if embedding already exists (idempotent)
-            existing = self.supabase.table(table_name).select("id").eq("chunk_id", job["chunk_id"]).execute()
-            
-            if not existing.data:
-                self.supabase.table(table_name).insert({
-                    "chunk_id": job["chunk_id"],
-                    "embedding_space_id": response.space_id,
-                    "provider": response.provider,
-                    "model": response.model,
-                    "model_version": "v1",
-                    "dimension": response.dimension,
-                    "content_hash": chunk_data["content_hash"],
-                    "embedding": response.embeddings[idx]
-                }).execute()
-                
-            # Mark job complete
-            self.supabase.table("ingestion_jobs").update({
-                "status": "COMPLETED",
-                "completed_at": "now()"
-            }).eq("job_id", job["job_id"]).execute()
+    def add_jobs(self, document_id: str, chunks: List[Dict[str, Any]], target_space=None, retry_failed=False):
+        provider = self._provider(target_space)
+        if provider.name not in DIMENSIONS:
+            raise ValueError("Unsupported embedding provider")
+        ids = list(dict.fromkeys(str(c["id"]) for c in chunks))
+        for offset in range(0,len(ids),50):
+            batch = ids[offset:offset+50]
+            rows = self.supabase.table("knowledge_chunks").select("id,content_hash").eq("doc_id",document_id).in_("id",batch).execute().data or []
+            hashes = {str(c["id"]):c["content_hash"] for c in rows if c.get("content_hash")}
+            vectors = self.supabase.table(f"knowledge_embeddings_{provider.name}").select("chunk_id,content_hash,embedding_space_id,dimension").in_("chunk_id",batch).execute().data or []
+            ready = {str(e["chunk_id"]) for e in vectors if e.get("embedding_space_id")==provider.space_id and e.get("dimension")==provider.dimension and hashes.get(str(e["chunk_id"])) and hashes[str(e["chunk_id"])]==e.get("content_hash")}
+            needed = [cid for cid in batch if cid in hashes and cid not in ready]
+            if not needed:
+                continue
+            jobs = [{"document_id":document_id,"chunk_id":cid,"embedding_space_id":provider.space_id,"provider":provider.name,"status":"PENDING"} for cid in needed]
+            self.supabase.table("ingestion_jobs").upsert(jobs,on_conflict="chunk_id,embedding_space_id",ignore_duplicates=True).execute()
+            reset = ["COMPLETED","DEAD_LETTER"] if retry_failed else ["COMPLETED"]
+            self.supabase.table("ingestion_jobs").update({"status":"PENDING","retry_count":0,"error_type":None,"started_at":None,"completed_at":None}).in_("chunk_id",needed).eq("embedding_space_id",provider.space_id).in_("status",reset).execute()
 
-    def _handle_failure(self, jobs, error_msg: str):
-        is_429 = "429" in error_msg or "Quota" in error_msg
-        
-        for job in jobs:
-            retries = job.get("retry_count", 0) + 1
-            if retries >= self.max_retries:
-                # Dead letter
-                self.supabase.table("ingestion_jobs").update({
-                    "status": "DEAD_LETTER",
-                    "error_type": error_msg,
-                    "retry_count": retries
-                }).eq("job_id", job["job_id"]).execute()
-            else:
-                # Retry
-                self.supabase.table("ingestion_jobs").update({
-                    "status": "RETRY_PENDING",
-                    "error_type": error_msg,
-                    "retry_count": retries
-                }).eq("job_id", job["job_id"]).execute()
-                
-        if is_429:
-            # Exponential backoff with jitter
-            # Attempt to find Retry-After (if parsed from exception, normally we'd parse the exception deeper)
-            # For simplicity, fallback to exponential
-            sleep_time = (self.base_backoff ** jobs[0].get("retry_count", 1)) + random.uniform(0, 1)
-            logger.warning(f"Rate limited. Backing off for {sleep_time:.2f} seconds before continuing queue processing.")
-            time.sleep(min(sleep_time, 60)) # Cap at 60s
+    def enqueue_document(self, document_id: str, target_space=None, retry_failed=False):
+        chunks = self.supabase.table("knowledge_chunks").select("id").eq("doc_id",document_id).order("chunk_index").limit(200).execute().data or []
+        if not chunks:
+            raise ValueError("Document has no stored chunks")
+        self.add_jobs(document_id,chunks,target_space,retry_failed)
+
+    def process_queue(self, document_id: Optional[str]=None, max_batches: int=20):
+        stale = (datetime.now(timezone.utc)-timedelta(minutes=10)).isoformat()
+        query = self.supabase.table("ingestion_jobs").update({"status":"RETRY_PENDING","error_type":"STALE_LEASE"}).eq("status","PROCESSING").lt("started_at",stale)
+        if document_id:
+            query = query.eq("document_id",document_id)
+        query.execute()
+        attempted = set()
+        for _ in range(max_batches):
+            query = self.supabase.table("ingestion_jobs").select("job_id,chunk_id,embedding_space_id,provider,retry_count,status").in_("status",["PENDING","RETRY_PENDING"])
+            if document_id:
+                query = query.eq("document_id",document_id)
+            if attempted:
+                query = query.not_.in_("job_id",sorted(attempted))
+            jobs = query.order("created_at").limit(self.batch_size).execute().data or []
+            if not jobs:
+                break
+            spaces = {}
+            for job in jobs:
+                attempted.add(str(job["job_id"]))
+                claimed = self.supabase.table("ingestion_jobs").update({"status":"PROCESSING","started_at":utc_now()}).eq("job_id",job["job_id"]).eq("status",job["status"]).execute().data or []
+                if claimed:
+                    spaces.setdefault(job["embedding_space_id"],[]).append(job)
+            for space_id,batch in spaces.items():
+                self._execute_embedding(space_id,batch)
+
+    def _execute_embedding(self, space_id, jobs):
+        try:
+            provider = self._provider(space_id)
+            if any(j["provider"]!=provider.name for j in jobs):
+                raise ValueError("Job provider mismatch")
+            ensure_loaded = getattr(provider,"ensure_loaded",None)
+            if not provider.is_available() and callable(ensure_loaded):
+                ensure_loaded()
+            if not provider.is_available():
+                raise RuntimeError("Embedding provider unavailable")
+            rows = self.supabase.table("knowledge_chunks").select("id,content,content_hash").in_("id",[j["chunk_id"] for j in jobs]).execute().data or []
+            chunks = {str(c["id"]):c for c in rows}
+            valid = []
+            for job in jobs:
+                if str(job["chunk_id"]) not in chunks:
+                    self._fail(job,"CHUNK_MISSING",terminal=True)
+                else:
+                    valid.append(job)
+            if not valid:
+                return
+            response = self.manager.embed_for_space([chunks[str(j["chunk_id"])]["content"] for j in valid],space_id)
+            validate_embedding_batch(response,provider,len(valid))
+            for job,vector in zip(valid,response.embeddings):
+                chunk = chunks[str(job["chunk_id"])]
+                if not chunk.get("content_hash"):
+                    raise ValueError("Chunk has no content hash")
+                self.supabase.table(f"knowledge_embeddings_{provider.name}").upsert({
+                    "chunk_id":job["chunk_id"],"embedding_space_id":space_id,"provider":provider.name,
+                    "model":response.model,"model_version":"v1","dimension":provider.dimension,
+                    "content_hash":chunk["content_hash"],"embedding":vector,
+                },on_conflict="chunk_id").execute()
+                self.supabase.table("ingestion_jobs").update({"status":"COMPLETED","completed_at":utc_now(),"error_type":None}).eq("job_id",job["job_id"]).eq("status","PROCESSING").execute()
+        except Exception as error:
+            logger.warning("Embedding batch failed (%s)",type(error).__name__)
+            for job in jobs:
+                self._fail(job,type(error).__name__)
+
+    def _fail(self,job,error_type,terminal=False):
+        retries=(job.get("retry_count") or 0)+1
+        self.supabase.table("ingestion_jobs").update({
+            "status":"DEAD_LETTER" if terminal or retries>=self.max_retries else "RETRY_PENDING",
+            "error_type":error_type,"retry_count":retries,"started_at":None,
+        }).eq("job_id",job["job_id"]).eq("status","PROCESSING").execute()
