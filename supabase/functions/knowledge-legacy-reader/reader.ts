@@ -15,8 +15,24 @@ export function makeHandler(manifest: Record<string,{i:number;h:string}[]>, env:
       const id=body?.id;
       if(typeof id!=="string"||!Object.hasOwn(manifest,id))return reply(404,{error:"Document unavailable"});
       const base=env("SUPABASE_URL")?.replace(/\/+$/,"");
-      const anon=env("SUPABASE_ANON_KEY"),secret=env("SUPABASE_SERVICE_ROLE_KEY");
-      if(!base||!base.startsWith("https://")||!anon||!secret||secret===anon||!/^([A-Za-z0-9_-]+\.){2}[A-Za-z0-9_-]+$/.test(secret))return reply(503,{error:"Reader unavailable"});
+      const namedKey=(name:string,prefix:string)=>{
+        try{
+          const key=JSON.parse(env(name)||"{}")?.default;
+          return typeof key==="string"&&key.startsWith(prefix)&&/^[A-Za-z0-9_-]+$/.test(key)?key:undefined;
+        }catch{return undefined}
+      };
+      const jwt=(key:string|undefined):key is string=>typeof key==="string"&&/^([A-Za-z0-9_-]+\.){2}[A-Za-z0-9_-]+$/.test(key);
+      const legacyAnon=env("SUPABASE_ANON_KEY"),legacySecret=env("SUPABASE_SERVICE_ROLE_KEY");
+      const anon=namedKey("SUPABASE_PUBLISHABLE_KEYS","sb_publishable_")||(jwt(legacyAnon)?legacyAnon:undefined);
+      const modernSecret=namedKey("SUPABASE_SECRET_KEYS","sb_secret_");
+      const secret=modernSecret||(jwt(legacySecret)?legacySecret:undefined);
+      if(!base||!base.startsWith("https://")||!anon||!secret||secret===anon){
+        console.warn("knowledge reader configuration unavailable");
+        return reply(503,{error:"Reader unavailable"});
+      }
+      const serviceHeaders:Record<string,string>={apikey:secret};
+      // Secret API keys are not JWTs. Never use them as Bearer tokens.
+      if(!modernSecret)serviceHeaders.Authorization="Bearer "+secret;
       const caller={apikey:anon,Authorization:auth};
       const get=async(path:string,headers:Record<string,string>,body?:unknown)=>{
         const res=await http(base+path,{method:body===undefined?"GET":"POST",headers:{...headers,...(body===undefined?{}:{"Content-Type":"application/json"})},body:body===undefined?undefined:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(8000)});
@@ -35,7 +51,7 @@ export function makeHandler(manifest: Record<string,{i:number;h:string}[]>, env:
       const allowed=(rows:any)=>Array.isArray(rows)&&rows.length===1&&rows[0]?.id===id&&rows[0]?.audience==="public"&&rows[0]?.status==="active";
       if(!allowed(metadata))return reply(404,{error:"Document unavailable"});
       const expected=manifest[id];
-      const chunks=await get("/rest/v1/knowledge_chunks?select=chunk_index,content&doc_id=eq."+encodeURIComponent(id)+"&order=chunk_index.asc&limit="+(expected.length+1),{apikey:secret,Authorization:"Bearer "+secret});
+      const chunks=await get("/rest/v1/knowledge_chunks?select=chunk_index,content&doc_id=eq."+encodeURIComponent(id)+"&order=chunk_index.asc&limit="+(expected.length+1),serviceHeaders);
       if(!Array.isArray(chunks)||chunks.length!==expected.length)return reply(409,{error:"Stored document has changed or is unavailable"});
       for(let i=0;i<expected.length;i++){
         const c=chunks[i];
@@ -43,6 +59,6 @@ export function makeHandler(manifest: Record<string,{i:number;h:string}[]>, env:
       }
       if(!allowed(await get(metadataPath,caller)))return reply(404,{error:"Document unavailable"});
       return reply(200,{chunks:chunks.map(c=>({chunk_index:c.chunk_index,content:c.content}))});
-    }catch{return reply(503,{error:"Reader unavailable"})}
+    }catch{console.warn("knowledge reader request failed");return reply(503,{error:"Reader unavailable"})}
   };
 }
