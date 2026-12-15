@@ -68,11 +68,12 @@ export default function KnowledgePage() {
 
   const loadDocs = useCallback(async () => {
     setRefreshing(true);
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("knowledge_docs")
       .select("*")
       .order("created_at", { ascending: false });
-    setDocs(data ?? []);
+    if (error) setUploadError(error.message);
+    else setDocs(data ?? []);
     setRefreshing(false);
   }, [supabase]);
 
@@ -352,7 +353,9 @@ export default function KnowledgePage() {
           {/* Documents list */}
           <div className="lg:col-span-3 space-y-3">
             <h2 className="text-sm font-bold text-gray-800">Knowledge Documents ({docs.length})</h2>
-            {docs.length === 0 ? (
+            {refreshing && docs.length === 0 ? (
+              <div role="status" aria-busy="true" className="space-y-3"><span className="text-sm text-gray-500">Loading knowledge documents…</span>{Array.from({length:5},(_,i)=><div key={i} className="h-20 rounded-2xl bg-gray-200 motion-safe:animate-pulse" />)}</div>
+            ) : docs.length === 0 ? (
               <div className="bg-white rounded-2xl border border-dashed border-gray-200 p-10 text-center text-gray-400">
                 <BookOpen className="h-8 w-8 mx-auto mb-2 opacity-40" />
                 <p className="text-sm">No documents yet. Upload your first knowledge document.</p>
