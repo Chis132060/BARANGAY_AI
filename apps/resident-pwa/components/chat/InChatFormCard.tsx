@@ -339,7 +339,7 @@ export function InChatFormCard({ formType, title, onSubmitted }: InChatFormCardP
                           <span className="block break-all text-xs text-slate-600">{file ? file.name : "PDF, JPG or PNG · 4 MB combined"}</span>
                         </span>
                         <input id={inputId} type="file" required={!file} accept=".pdf,.jpg,.jpeg,.png"
-                          className="absolute opacity-0 pointer-events-none w-0 h-0"
+                          className="sr-only"
                           onChange={event => {
                             const selected = event.target.files?.[0];
                             if (selected && (selected.size === 0 || selected.size > 4_000_000 ||
