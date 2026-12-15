@@ -1,3 +1,4 @@
+import "server-only";
 import { createClient } from "@supabase/supabase-js";
 
 /**
@@ -12,6 +13,9 @@ export function createAdminClient() {
     throw new Error("Missing Supabase service role environment variables.");
   }
 
+  const endpoint = new URL(url);
+  if (process.env.NODE_ENV === "production" && endpoint.protocol !== "https:") throw new Error("Invalid Supabase server endpoint.");
+  if (serviceKey === process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || serviceKey.startsWith("sb_publishable_")) throw new Error("Invalid Supabase server credential.");
   return createClient(url, serviceKey, {
     auth: {
       autoRefreshToken: false,

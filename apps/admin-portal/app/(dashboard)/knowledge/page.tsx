@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { createKnowledgeWord } from "./word-export";
-import { listKnowledgeDocuments, viewKnowledgeDocument, saveKnowledgeDraft, setKnowledgeDocumentStatus, retryKnowledgeIndex } from "./actions";
+import { listKnowledgeDocuments, viewKnowledgeDocument, openKnowledgeDocument, saveKnowledgeDraft, setKnowledgeDocumentStatus, retryKnowledgeIndex } from "./actions";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -173,7 +173,9 @@ export default function KnowledgePage() {
     if (edit && !migrationReady) return;
     setOpeningDoc(id); setUploadError(""); setUploadSuccess(""); setExportError("");
     try {
-      const doc = await viewKnowledgeDocument(id);
+      const result = await openKnowledgeDocument(id);
+      if (!result.ok) { setUploadError(result.error); return; }
+      const doc = result.document;
       if (!edit) { setViewing(doc); return; }
       setRevisionOf(doc.id);
       setTitle(doc.title);
@@ -204,6 +206,24 @@ export default function KnowledgePage() {
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch { setExportError("The Word copy could not be generated. Please retry."); }
     finally { setExporting(false); }
+  };
+
+  const printDocument = () => {
+    if (!viewing?.text) return;
+    const popup = window.open("", "_blank", "width=900,height=800");
+    if (!popup) { setExportError("Allow pop-ups to open the printable document."); return; }
+    popup.opener = null;
+    const d = popup.document;
+    d.title = viewing.title;
+    const style = d.createElement("style");
+    style.textContent = "@page{size:A4;margin:20mm}body{margin:32px auto;max-width:760px;padding:24px;color:#172033;font:16px/1.65 Georgia,serif}h1{font:700 24px/1.3 Arial,sans-serif}p.notice{font:12px/1.5 Arial,sans-serif;color:#475569;border-bottom:1px solid #cbd5e1;padding-bottom:12px}article{white-space:pre-wrap;overflow-wrap:anywhere}button{font:14px Arial;padding:10px;margin-bottom:16px}@media print{body{margin:0;padding:0;max-width:none}button{display:none}}";
+    d.head.appendChild(style);
+    const button = d.createElement("button"); button.textContent = "Print / Save as PDF"; button.addEventListener("click",()=>popup.print());
+    const title = d.createElement("h1"); title.textContent = viewing.title;
+    const notice = d.createElement("p"); notice.className="notice"; notice.textContent = viewing.reconstructed ? "Reconstructed stored knowledge text — not the original signed or uploaded document." : "Saved extracted knowledge text — not the original uploaded document.";
+    const content = d.createElement("article"); content.textContent = viewing.text;
+    d.body.replaceChildren(button,title,notice,content);
+    if (viewing.source_reference) { const source = d.createElement("p"); source.textContent = "Source: " + viewing.source_reference; d.body.appendChild(source); }
   };
 
   const handleUpload = async (e: React.FormEvent) => {
@@ -593,8 +613,15 @@ export default function KnowledgePage() {
             <p className="mt-3 text-xs text-gray-500">{viewing.reconstructed ? "Legacy indexed text reconstructed from stored chunks; original formatting may not be preserved." : "Complete saved extracted text."}</p>
             {viewing.description && <p className="mt-3 text-sm">{viewing.description}</p>}
             {viewing.source_reference && <p className="mt-2 text-xs break-all">Source: {viewing.source_reference}</p>}
-            <pre className="mt-4 whitespace-pre-wrap break-words rounded-xl bg-gray-50 p-4 text-sm">{viewing.text || "No indexed text is available for this document."}</pre>
+            <div className="mt-4 overflow-auto rounded-lg bg-slate-100 p-3 sm:p-6">
+              <article className="mx-auto min-h-[420px] max-w-[794px] rounded-sm bg-white p-6 text-slate-900 shadow-sm sm:p-10">
+                <p className="border-b border-slate-200 pb-3 text-xs font-semibold uppercase tracking-widest text-slate-500">Barangay Knowledge Reference</p>
+                <h3 className="mt-5 text-xl font-semibold leading-tight">{viewing.title}</h3>
+                <div className="mt-6 whitespace-pre-wrap break-words font-serif text-base leading-relaxed">{viewing.text || "No indexed text is available for this document."}</div>
+              </article>
+            </div>
             <div className="mt-4 flex flex-wrap items-center gap-2">
+               <button type="button" onClick={printDocument} disabled={!viewing.text} className="rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50">Print / Save as PDF</button>
                <button type="button" onClick={downloadWord} disabled={exporting || !viewing.text} className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50"><Download className="h-4 w-4"/>{exporting?"Preparing…":"Download editable Word (.docx)"}</button>
                <button type="button" onClick={() => openDocument(viewing.id, true)} disabled={!migrationReady || openingDoc !== null} className="rounded-lg bg-blue-600 px-4 py-2 text-white text-sm disabled:opacity-50">Edit as Draft Revision</button>
              </div>

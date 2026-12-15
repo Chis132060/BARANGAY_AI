@@ -130,14 +130,33 @@ export async function listKnowledgeDocuments() {
 }
 
 export async function viewKnowledgeDocument(id: string) {
-  const access = await authorize("canView");
-  const doc = await readDoc(access, id, true);
+  validateId(id);
+  const actor = await authorizeActor("canView");
+  const probe = await actor.session.from("knowledge_docs").select("id,description,source_reference,revision_of,extracted_text").limit(0);
+  let doc: KnowledgeRow;
+  let access: Awaited<ReturnType<typeof authorize>>;
+  if (missingKnowledgeSchema(probe.error)) {
+    const legacy = await actor.session.from("knowledge_docs").select(LEGACY_FIELDS).eq("id",id).maybeSingle();
+    const row = legacy.data as unknown as LegacyKnowledgeRow | null;
+    if (legacy.error || !row || !["public","staff","admin"].includes(row.audience) || (row.audience === "admin" && !actor.canReadAdmin)) {
+      console.warn("Knowledge view denied", {stage:"legacy-metadata",code:legacy.error?.code?.match(/^[A-Z0-9_]{1,20}$/)?.[0] ?? "not-found"});
+      throw new Error("Document not found or not permitted.");
+    }
+    doc = {...row,description:null,source_reference:null,revision_of:null,extracted_text:null};
+    access = {...actor,admin:createAdminClient()};
+  } else {
+    access = {...actor,admin:createAdminClient()};
+    doc = await readDoc(access,id,false);
+  }
   const chunks: Array<{ chunk_index: number; content: string }> = [];
   for (let offset = 0; ; offset += 200) {
     const { data, error } = await access.admin.from("knowledge_chunks")
       .select("chunk_index,content").eq("doc_id", id).order("chunk_index", { ascending: true })
       .range(offset, offset + 199);
-    if (error) throw new Error("The indexed document text could not be loaded.");
+    if (error) {
+      console.warn("Knowledge view failed", {stage:"stored-text",code:error.code?.match(/^[A-Z0-9_]{1,20}$/)?.[0] ?? "unknown"});
+      throw new Error("The indexed document text could not be loaded.");
+    }
     chunks.push(...(data ?? []));
     if (!data || data.length < 200) break;
     if (chunks.length > 2000) throw new Error("Document is too large for the in-app editor.");
@@ -153,6 +172,17 @@ export async function viewKnowledgeDocument(id: string) {
     text += overlap >= 16 ? next.slice(overlap) : "\n\n" + next;
   }
   return { ...doc, text: typeof doc.extracted_text === "string" ? doc.extracted_text : text, reconstructed: typeof doc.extracted_text !== "string", chunkCount: chunks.length };
+}
+
+export async function openKnowledgeDocument(id: string) {
+  try {
+    return {ok:true as const, document:await viewKnowledgeDocument(id)};
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    const safe = ["Invalid document ID.","Document management permission required.","Document not found or not permitted.","The indexed document text could not be loaded.","Document is too large for the in-app editor."].includes(message)
+      ? message : "The server could not access stored knowledge. Contact the system administrator.";
+    return {ok:false as const,error:safe};
+  }
 }
 
 export async function saveKnowledgeDraft(input: DraftInput) {
