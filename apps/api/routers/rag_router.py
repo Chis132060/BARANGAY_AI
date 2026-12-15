@@ -50,14 +50,45 @@ async def ingest_document(request: IngestRequest, authorization: Optional[str] =
     user = await require_user(authorization)
     require_document_manager(user["id"])
     try:
+        doc_id = str(UUID(request.doc_id))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid document ID")
+    if not request.text.strip() or len(request.text) > 150000:
+        raise HTTPException(status_code=400, detail="Provide readable text of up to 150000 characters.")
+    try:
+        db = get_supabase_client()
+        doc = db.table("knowledge_docs").select(
+            "id,title,source_type,audience,status"
+        ).eq("id", doc_id).maybe_single().execute().data
+        if not doc:
+            raise HTTPException(status_code=404, detail="Document not found")
+        if doc.get("status") != "draft":
+            raise HTTPException(status_code=409, detail="Only private drafts may be indexed.")
+        if doc.get("audience") == "admin":
+            account = db.table("users").select("role:roles(name)").eq(
+                "id", user["id"]
+            ).maybe_single().execute().data or {}
+            role = account.get("role")
+            if isinstance(role, list):
+                role = role[0] if role else None
+            if not isinstance(role, dict) or role.get("name") not in {"Super Admin", "Barangay Captain"}:
+                raise HTTPException(status_code=403, detail="Elevated document permission required.")
+        existing = db.table("knowledge_chunks").select("id").eq("doc_id", doc_id).limit(1).execute()
+        if existing.data:
+            raise HTTPException(status_code=409, detail="This draft already contains indexed text. Create a new revision.")
+        # Publication and provenance come from reviewed server-side records,
+        # not arbitrary request metadata. Every new chunk remains a draft.
         chunk_count = await rag_service.ingest_document(
-            doc_id=request.doc_id,
+            doc_id=doc_id,
             text=request.text,
-            metadata=request.metadata,
+            metadata={"title": doc["title"], "audience": doc["audience"], "source_type": doc["source_type"]},
         )
         return {"status": "success", "chunks_created": chunk_count}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Knowledge draft ingestion failed")
+        raise HTTPException(status_code=503, detail="Knowledge indexing temporarily unavailable.")
 
 
 @router.post("/chat", response_model=ChatResponse)
