@@ -28,6 +28,9 @@ test("safety runs before form, history, quota and model operations", () => {
   const backend = read("../../api/routers/rag_router.py");
   assert.ok(chat.indexOf("if (urgentSafety)") < chat.indexOf("if (!isOnline) {", chat.indexOf("if (urgentSafety)")));
   assert.ok(route.indexOf("if (urgentSafety)") < route.indexOf("if (!(await checkRateLimit"));
-  assert.ok(backend.indexOf("safety = urgent_safety_reply") < backend.indexOf("existing = db.table"));
+  const handler = backend.slice(backend.indexOf("async def chat("));
+  assert.ok(handler.indexOf("user = await require_user") < handler.indexOf("safety = urgent_safety_reply"));
+  assert.ok(handler.indexOf("safety = urgent_safety_reply") < handler.indexOf("await enforce_chat_quota"));
+  assert.ok(handler.indexOf("await enforce_chat_quota") < handler.indexOf("existing = db.table"));
   assert.match(backend, /rows = existing\.data or \[\]/);
 });
