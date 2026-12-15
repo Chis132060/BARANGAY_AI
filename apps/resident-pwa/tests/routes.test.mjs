@@ -154,13 +154,19 @@ describe("API Routes", () => {
 });
 
 describe("Error Handling", () => {
-  test("Non-existent route returns 404", async () => {
-    const response = await fetch(`${BASE_URL}/this-route-does-not-exist`);
+  test("Non-existent API route returns 404", async () => {
+    const response = await fetch(`${BASE_URL}/api/this-route-does-not-exist`, {redirect:"manual"});
     assert.strictEqual(
       response.status,
       404,
       "Non-existent route should return 404"
     );
+  });
+
+  test("Unknown page remains behind authentication rather than leaking route information", async () => {
+    const response = await fetch(`${BASE_URL}/this-route-does-not-exist`, {redirect:"manual"});
+    assert.strictEqual(response.status, 307);
+    assert.strictEqual(new URL(response.headers.get("location"), BASE_URL).pathname, "/login");
   });
 
   test("Offline fallback page exists", async () => {
