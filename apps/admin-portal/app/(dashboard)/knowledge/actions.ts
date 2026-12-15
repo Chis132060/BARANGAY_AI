@@ -32,11 +32,34 @@ function validateId(id: string) {
   }
 }
 
-async function readDoc(access: Awaited<ReturnType<typeof authorize>>, id: string) {
+const LEGACY_FIELDS = "id,title,source_type,audience,status,created_at";
+const MODERN_FIELDS = LEGACY_FIELDS + ",description,source_reference,revision_of,extracted_text";
+function missingKnowledgeSchema(error: {code?: string; message?: string} | null) {
+  return !!error && ["42703", "PGRST204"].includes(error.code || "") &&
+    /description|source_reference|revision_of|extracted_text/.test(error.message || "");
+}
+function missingIndexRpc(error: {code?: string; message?: string} | null) {
+  return !!error && ["42883", "PGRST202"].includes(error.code || "") &&
+    (error.message || "").includes("knowledge_index_status");
+}
+async function requireKnowledgeMigration(access: Awaited<ReturnType<typeof authorize>>) {
+  const { error } = await access.admin.from("knowledge_docs").select("id,description,source_reference,revision_of,extracted_text").limit(0);
+  if (error) throw new Error("Knowledge schema is not ready for changes.");
+  const result = await access.admin.rpc("knowledge_index_status", {p_doc_ids: []});
+  if (result.error) throw new Error("Knowledge indexing is not ready for changes.");
+}
+async function readDoc(access: Awaited<ReturnType<typeof authorize>>, id: string, allowLegacy = false) {
   validateId(id);
-  const { data, error } = await access.admin.from("knowledge_docs")
-    .select("id,title,source_type,audience,status,created_at,description,source_reference,revision_of,extracted_text").eq("id", id).maybeSingle();
-  if (error || !data || (data.audience === "admin" && !access.canReadAdmin)) {
+  const result = await access.admin.from("knowledge_docs")
+    .select(MODERN_FIELDS).eq("id", id).maybeSingle();
+  let data = result.data;
+  let error = result.error;
+  if (allowLegacy && missingKnowledgeSchema(error)) {
+    const legacy = await access.admin.from("knowledge_docs").select(LEGACY_FIELDS).eq("id", id).maybeSingle();
+    error = legacy.error;
+    data = legacy.data ? {...legacy.data, description:null, source_reference:null, revision_of:null, extracted_text:null} : null;
+  }
+  if (error || !data || !["public", "staff", "admin"].includes(data.audience) || (data.audience === "admin" && !access.canReadAdmin)) {
     throw new Error("Document not found or not permitted.");
   }
   return data;
@@ -44,28 +67,44 @@ async function readDoc(access: Awaited<ReturnType<typeof authorize>>, id: string
 
 export async function listKnowledgeDocuments() {
   const access = await authorize("canView");
-  let query = access.admin.from("knowledge_docs")
-    .select("id,title,source_type,audience,status,created_at,description,source_reference,revision_of")
-    .order("created_at", { ascending: false });
-  if (!access.canReadAdmin) query = query.in("audience", ["public", "staff"]);
-  const { data, error } = await query;
-  if (error) throw new Error("Knowledge documents could not be loaded.");
-  const docs = data ?? [];
-  if (!docs.length) return [];
-  const states: Array<{doc_id:string;total_chunks:number;indexed_chunks:number;pending_jobs:number;failed_jobs:number;approved_chunks:number}> = [];
-  for (let i = 0; i < docs.length; i += 50) {
-    const { data: status, error: statusError } = await access.admin.rpc("knowledge_index_status", {
-      p_doc_ids: docs.slice(i,i+50).map(doc=>doc.id),
-    });
-    if (statusError) throw new Error("Index status unavailable. Verify the knowledge migration.");
-    states.push(...(status ?? []));
+  const readList = (fields: string) => {
+    let query = access.admin.from("knowledge_docs").select(fields).order("created_at", { ascending: false });
+    if (!access.canReadAdmin) query = query.in("audience", ["public", "staff"]);
+    return query;
+  };
+  const modern = await readList(MODERN_FIELDS);
+  let docs = modern.data ?? [];
+  let migrationReady = true;
+  if (modern.error) {
+    if (!missingKnowledgeSchema(modern.error)) throw new Error("Knowledge documents could not be loaded.");
+    const legacy = await readList(LEGACY_FIELDS);
+    if (legacy.error) throw new Error("Knowledge documents could not be loaded.");
+    docs = (legacy.data ?? []).map(doc => ({...doc,description:null,source_reference:null,revision_of:null,extracted_text:null}));
+    migrationReady = false;
   }
-  return docs.map(doc => ({...doc,index:states.find(s=>s.doc_id===doc.id) ?? null}));
+  // Never infer publication or index readiness from legacy active status.
+  docs = docs.filter(doc => ["public", "staff", "admin"].includes(doc.audience) && (doc.audience !== "admin" || access.canReadAdmin));
+  const states: Array<{doc_id:string;total_chunks:number;indexed_chunks:number;pending_jobs:number;failed_jobs:number;approved_chunks:number}> = [];
+  if (migrationReady) {
+    for (let i = 0; i < Math.max(1, docs.length); i += 50) {
+      const { data: status, error: statusError } = await access.admin.rpc("knowledge_index_status", {
+        p_doc_ids: docs.slice(i,i+50).map(doc=>doc.id),
+      });
+      if (statusError) {
+        if (!missingIndexRpc(statusError)) throw new Error("Index status unavailable.");
+        migrationReady = false;
+        break;
+      }
+      states.push(...(status ?? []));
+    }
+  }
+  // Do not return extracted_text in the listing.
+  return {migrationReady, documents:docs.map(({extracted_text: _text,...doc}) => ({...doc,index:migrationReady ? states.find(s=>s.doc_id===doc.id) ?? null : null}))};
 }
 
 export async function viewKnowledgeDocument(id: string) {
   const access = await authorize("canView");
-  const doc = await readDoc(access, id);
+  const doc = await readDoc(access, id, true);
   const chunks: Array<{ chunk_index: number; content: string }> = [];
   for (let offset = 0; ; offset += 200) {
     const { data, error } = await access.admin.from("knowledge_chunks")
@@ -91,6 +130,7 @@ export async function viewKnowledgeDocument(id: string) {
 
 export async function saveKnowledgeDraft(input: DraftInput) {
   const access = await authorize("canCreate");
+  await requireKnowledgeMigration(access);
   if (!input || typeof input.title !== "string" || typeof input.text !== "string" ||
       !["public", "staff", "admin"].includes(input.audience) ||
       !["txt", "md", "manual", "pdf", "docx"].includes(input.sourceType)) {
@@ -148,6 +188,7 @@ export async function saveKnowledgeDraft(input: DraftInput) {
 
 export async function setKnowledgeDocumentStatus(id: string, status: "active" | "archived", reviewed: boolean) {
   const access = await authorize("canApprove");
+  await requireKnowledgeMigration(access);
   const doc = await readDoc(access, id);
   // A revision may not archive an admin-only original unless the approver can see it.
   if (doc.revision_of) await readDoc(access, doc.revision_of);
@@ -163,6 +204,7 @@ export async function setKnowledgeDocumentStatus(id: string, status: "active" | 
 
 export async function retryKnowledgeIndex(id: string) {
   const access = await authorize("canEdit");
+  await requireKnowledgeMigration(access);
   await readDoc(access,id);
   const base = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "");
   if (!base || (process.env.NODE_ENV === "production" && !base.startsWith("https://"))) throw new Error("Knowledge indexing service is not configured.");

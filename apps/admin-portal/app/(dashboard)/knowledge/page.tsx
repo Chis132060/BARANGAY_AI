@@ -51,6 +51,7 @@ export default function KnowledgePage() {
   const supabase = useMemo(() => createClient(), []);
 
   const [docs, setDocs] = useState<KnowledgeDoc[]>([]);
+  const [migrationReady, setMigrationReady] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [activeTab, setActiveTab] = useState<"docs" | "audit">("docs");
   const [uploading, setUploading] = useState(false);
@@ -81,9 +82,13 @@ export default function KnowledgePage() {
     setRefreshing(true);
     setListError("");
     try {
-      setDocs(await listKnowledgeDocuments() as KnowledgeDoc[]);
-    } catch (error) {
-      setListError(error instanceof Error ? error.message : "Could not load documents.");
+      const result = await listKnowledgeDocuments();
+      setDocs(result.documents as KnowledgeDoc[]);
+      setMigrationReady(result.migrationReady);
+    } catch {
+      setMigrationReady(false);
+      setDocs([]);
+      setListError("Knowledge documents could not be loaded. Check document permissions and server configuration, then retry.");
     } finally { setRefreshing(false); }
   }, []);
 
@@ -162,6 +167,7 @@ export default function KnowledgePage() {
   };
 
   const openDocument = async (id: string, edit: boolean) => {
+    if (edit && !migrationReady) return;
     setOpeningDoc(id); setUploadError(""); setUploadSuccess("");
     try {
       const doc = await viewKnowledgeDocument(id);
@@ -184,6 +190,7 @@ export default function KnowledgePage() {
 
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!migrationReady) return;
     setUploadError(""); setUploadSuccess("");
     if (!title.trim() || !textContent.trim()) {
       setUploadError("Please provide a title and document content.");
@@ -204,6 +211,7 @@ export default function KnowledgePage() {
   };
 
   const updateStatus = async (docId: string, status: "active" | "archived") => {
+    if (!migrationReady) return;
     const reviewed = status === "active" && window.confirm(
       "Have you verified the original source and jurisdiction? This is Barangay Tandang Sora (Poblacion), Butuan City — NOT Quezon City. Do not activate an unverified policy or general web article. For legal guidance, publish a reviewed official source in Documents > Ate Sora Sources."
     );
@@ -218,6 +226,7 @@ export default function KnowledgePage() {
   };
 
   const retryIndex = async (id: string) => {
+    if (!migrationReady) return;
     setStatusBusy(id); setUploadError(""); setUploadSuccess("");
     try {
       await retryKnowledgeIndex(id);
@@ -405,7 +414,7 @@ export default function KnowledgePage() {
 
                 <button
                   type="submit"
-                  disabled={uploading || fileReading}
+                  disabled={!migrationReady || uploading || fileReading || refreshing}
                   className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-all shadow flex items-center justify-center gap-2"
                 >
                   {uploading ? (
@@ -420,7 +429,8 @@ export default function KnowledgePage() {
 
           {/* Documents list */}
           <div className="lg:col-span-3 space-y-3">
-            <h2 className="text-sm font-bold text-gray-800">Knowledge Documents ({docs.length})</h2>
+            <h2 className="text-sm font-bold text-gray-800">Knowledge Documents ({listError || refreshing ? "—" : docs.length})</h2>
+            {!refreshing && !listError && !migrationReady && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Existing documents are available for viewing. Index status is unverified; uploads, revisions, re-indexing and publication are paused until the database upgrade is complete.</div>}
             {listError ? <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{listError} <button type="button" onClick={loadDocs} className="font-bold underline">Retry</button></div> : refreshing && docs.length === 0 ? (
               <div role="status" aria-busy="true" className="space-y-3"><span className="text-sm text-gray-500">Loading knowledge documents…</span>{Array.from({length:5},(_,i)=><div key={i} className="h-20 rounded-2xl bg-gray-200 motion-safe:animate-pulse" />)}</div>
             ) : docs.length === 0 ? (
@@ -468,18 +478,18 @@ export default function KnowledgePage() {
                         className="inline-flex items-center gap-1 rounded-lg border border-gray-200 p-2 text-xs disabled:opacity-50" title="View indexed text">
                         <Eye className="h-3.5 w-3.5" /> {openingDoc === doc.id ? "Loading…" : "View"}
                       </button>
-                      <button type="button" disabled={openingDoc !== null || uploading} onClick={() => openDocument(doc.id, true)}
+                      <button type="button" disabled={!migrationReady || openingDoc !== null || uploading} onClick={() => openDocument(doc.id, true)}
                         className="inline-flex items-center gap-1 rounded-lg border border-gray-200 p-2 text-xs disabled:opacity-50" title="Edit as draft revision">
                         <Pencil className="h-3.5 w-3.5" /> Edit
                       </button>
-                      <button type="button" disabled={statusBusy !== null || !doc.index?.total_chunks} onClick={()=>retryIndex(doc.id)}
+                      <button type="button" disabled={!migrationReady || statusBusy !== null || !doc.index?.total_chunks} onClick={()=>retryIndex(doc.id)}
                         className="inline-flex items-center gap-1 rounded-lg border border-gray-200 p-2 text-xs disabled:opacity-50">
                         <RefreshCw className={`h-3.5 w-3.5 ${statusBusy===doc.id?"animate-spin":""}`} /> Re-index
                       </button>
-                      {doc.status === "active" && !!doc.index && doc.index.approved_chunks < doc.index.total_chunks && <button type="button" disabled={statusBusy!==null} onClick={()=>updateStatus(doc.id,"active")} className="rounded-lg border p-2 text-xs">Review &amp; Activate</button>}
+                      {doc.status === "active" && !!doc.index && doc.index.approved_chunks < doc.index.total_chunks && <button type="button" disabled={!migrationReady || statusBusy!==null} onClick={()=>updateStatus(doc.id,"active")} className="rounded-lg border p-2 text-xs">Review &amp; Activate</button>}
                       {doc.status === "active" ? (
                         <button
-                          disabled={statusBusy !== null}
+                          disabled={!migrationReady || statusBusy !== null}
                           onClick={() => updateStatus(doc.id, "archived")}
                           title="Archive"
                           className="h-8 w-8 rounded-lg bg-gray-50 hover:bg-gray-100 text-gray-500 flex items-center justify-center transition-all border border-gray-200"
@@ -488,7 +498,7 @@ export default function KnowledgePage() {
                         </button>
                       ) : (
                         <button
-                          disabled={statusBusy !== null}
+                          disabled={!migrationReady || statusBusy !== null}
                           onClick={() => updateStatus(doc.id, "active")}
                           title="Reactivate"
                           className="h-8 w-8 rounded-lg bg-green-50 hover:bg-green-100 text-green-600 flex items-center justify-center transition-all border border-green-200"
