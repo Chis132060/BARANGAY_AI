@@ -9,21 +9,32 @@ type SourceType = "txt" | "md" | "manual" | "pdf" | "docx";
 type Action = "canView" | "canCreate" | "canEdit" | "canApprove";
 type DraftInput = { title: string; audience: Audience; sourceType: SourceType; text: string; description?: string; sourceReference?: string; revisionOf?: string };
 
-async function authorize(action: Action) {
+async function authorizeActor(action: Action) {
   const session = createClient();
   const { data: { user }, error } = await session.auth.getUser();
-  if (error || !user || !(await checkUserPermission(user.id, "documents", action))) {
+  if (error || !user) {
+    console.warn("Knowledge authorization denied", {stage:"session",code:error?.code ?? "no-user"});
     throw new Error("Document management permission required.");
   }
-  const admin = createAdminClient();
-  const { data: account, error: accountError } = await admin.from("users")
+  if (!(await checkUserPermission(user.id, "documents", action))) {
+    console.warn("Knowledge authorization denied", {stage:"module-permission"});
+    throw new Error("Document management permission required.");
+  }
+  // The verified actor may read their own identity. Do not rely on the
+  // service credential to establish the caller's role.
+  const { data: account, error: accountError } = await session.from("users")
     .select("role:roles(name)").eq("id", user.id).maybeSingle();
   const role = Array.isArray(account?.role) ? account?.role[0] : account?.role;
   const name = (role as { name?: string } | null)?.name;
   if (accountError || !name || !["Super Admin", "Barangay Captain", "Secretary", "Staff"].includes(name)) {
+    console.warn("Knowledge authorization denied", {stage:"database-role",code:accountError?.code ?? "not-authorized"});
     throw new Error("Document management permission required.");
   }
-  return { admin, session, user, canReadAdmin: ["Super Admin", "Barangay Captain"].includes(name) };
+  return {session, user, canReadAdmin: ["Super Admin", "Barangay Captain"].includes(name)};
+}
+async function authorize(action: Action) {
+  const actor = await authorizeActor(action);
+  return {...actor, admin: createAdminClient()};
 }
 
 function validateId(id: string) {
@@ -68,7 +79,21 @@ async function readDoc(access: Awaited<ReturnType<typeof authorize>>, id: string
 }
 
 export async function listKnowledgeDocuments() {
-  const access = await authorize("canView");
+  const actor = await authorizeActor("canView");
+  // Legacy metadata is already covered by staff-only RLS. Select this route
+  // only for the specific missing-column error, not a failed permission check.
+  const schemaProbe = await actor.session.from("knowledge_docs").select("id,description,source_reference,revision_of,extracted_text").limit(0);
+  if (missingKnowledgeSchema(schemaProbe.error)) {
+    let query = actor.session.from("knowledge_docs").select(LEGACY_FIELDS).order("created_at", {ascending:false});
+    if (!actor.canReadAdmin) query = query.in("audience", ["public","staff"]);
+    const legacy = await query;
+    if (legacy.error) throw new Error("Knowledge documents could not be loaded.");
+    const documents = ((legacy.data ?? []) as unknown as LegacyKnowledgeRow[])
+      .filter(doc => ["public","staff","admin"].includes(doc.audience) && (doc.audience !== "admin" || actor.canReadAdmin))
+      .map(doc => ({...doc,description:null,source_reference:null,revision_of:null,index:null}));
+    return {migrationReady:false,documents};
+  }
+  const access = {...actor,admin:createAdminClient()};
   const readList = (fields: string) => {
     let query = access.admin.from("knowledge_docs").select(fields).order("created_at", { ascending: false });
     if (!access.canReadAdmin) query = query.in("audience", ["public", "staff"]);
