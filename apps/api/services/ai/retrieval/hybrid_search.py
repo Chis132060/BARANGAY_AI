@@ -1,4 +1,6 @@
 import logging
+import re
+from services.ai.embeddings.queue import validate_embedding_batch
 from datetime import datetime, timezone
 from typing import List, Dict, Any
 from services.supabase_service import get_supabase_client
@@ -25,6 +27,7 @@ class HybridRetriever:
                 return []
             # Embed query in the active vector space
             response = embedding_manager.embed_for_space([query], provider.space_id)
+            validate_embedding_batch(response, provider, 1)
             query_embedding = response.embeddings[0]
 
             rows: List[Dict[str, Any]] = []
@@ -38,13 +41,8 @@ class HybridRetriever:
             except Exception as rpc_err:
                 logger.warning(f"Primary vector RPC {rpc_name} unavailable, falling back: {rpc_err}")
 
-            if not rows and len(query_embedding) == 3072:
-                legacy_res = self.supabase.rpc(
-                    "match_knowledge_chunks",
-                    {"query_embedding": query_embedding, "match_threshold": threshold, "match_count": limit}
-                ).execute()
-                rows = legacy_res.data or []
-
+            # Equal dimensions do not establish a compatible vector space.
+            # Never mix unversioned legacy embeddings into provider search.
             return self._filter_public_active_chunks(rows)
         except Exception as e:
             logger.error(f"Vector search failed: {e}")
@@ -96,22 +94,19 @@ class HybridRetriever:
             return []
 
     async def _keyword_search(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
-        """
-        Perform exact keyword / full-text search.
-        Requires a PostgreSQL text search index or ILIKE fallback.
-        For simplicity, we use a basic Supabase textSearch if available, or just fetch recent.
-        In production, a dedicated RPC `keyword_search_chunks` should be used.
-        """
+        """Exact full-text retrieval; statutory identifiers are language independent."""
         try:
-            db_response = self.supabase.rpc("keyword_search_chunks", {"search_term": query, "match_count": limit}).execute()
-            rows = self._filter_public_active_chunks(db_response.data or [])
-            # Exact full-text results need a bounded relevance score even when
-            # the embedding provider is offline. The RPC has already matched
-            # all query terms; keep trust/freshness checks downstream.
-            return [{**row, "similarity": 0.72} for row in rows if float(row.get("rank") or 0) > 0]
-        except Exception as e:
-            # It's highly likely the RPC doesn't exist yet, catch and ignore
-            logger.debug(f"Keyword search RPC not found or failed, skipping: {e}")
+            acts = list(dict.fromkeys(re.findall(r"\b(?:r\s*\.?\s*a\s*\.?|republic\s+act)\s*(?:no\.?\s*)?(\d{3,6})\b", query, re.I)))
+            terms = ["RA " + number for number in acts] if acts else [query]
+            matches = {}
+            for term in terms[:5]:
+                response = self.supabase.rpc("keyword_search_chunks", {"search_term": term, "match_count": limit}).execute()
+                for row in self._filter_public_active_chunks(response.data or []):
+                    if float(row.get("rank") or 0) > 0:
+                        matches[str(row.get("id") or row.get("chunk_id"))] = {**row, "lexical_match": True}
+            return list(matches.values())
+        except Exception as error:
+            logger.warning("Keyword retrieval unavailable (%s)",type(error).__name__)
             return []
 
     async def retrieve(self, query: str, top_k: int = 8) -> List[Dict[str, Any]]:
@@ -129,7 +124,7 @@ class HybridRetriever:
         # Normalize provider-specific RPC shapes before merging. Vector RPCs
         # return chunk_id; legacy keyword search implementations may return id.
         merged_dict: Dict[str, Dict[str, Any]] = {}
-        for raw_chunk in [*vector_results, *keyword_results]:
+        for raw_chunk in [*keyword_results, *vector_results]:
             chunk = normalize_retrieval_result(raw_chunk)
             if chunk is None:
                 logger.warning("Skipping retrieval row without a chunk identifier.")
@@ -143,6 +138,7 @@ class HybridRetriever:
 
             # Merge metadata from both channels and keep the strongest similarity.
             merged = {**existing, **chunk}
+            merged["lexical_match"] = bool(existing.get("lexical_match") or chunk.get("lexical_match"))
             scores = [
                 value for value in (existing.get("similarity"), chunk.get("similarity"))
                 if isinstance(value, (int, float))
