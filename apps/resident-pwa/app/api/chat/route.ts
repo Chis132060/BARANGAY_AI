@@ -5,7 +5,7 @@ import { runSoraAgent } from "@/lib/ai/sora-agent";
 import { matchServiceFaq, buildServiceFaqAnswer, buildServiceFaqUnavailable } from "@/lib/ai/verified-service-faq";
 import { isPolicyQuestion, getVerifiedPolicyAnswer, isServiceInformationQuestion, getVerifiedServiceAnswer } from "@/lib/ai/verified-policy-grounding";
 import { getVerifiedResidentConcernAnswer, getOfflineConversationReply, isWelfareSupportQuestion } from "@/lib/ai/resident-concern-grounding";
-import { getResidentChatMemory, isChatMemoryQuestion, buildSavedConversationRecall } from "@/lib/ai/sora-chat-memory";
+import { getResidentChatMemory, isChatMemoryQuestion, buildSavedConversationRecall, resolvePolicyFollowup } from "@/lib/ai/sora-chat-memory";
 
 export const runtime = "nodejs";
 
@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
   }
-  const { message, sessionId, language = "tgl" } = body as {
+  let { message, sessionId, language = "tgl" } = body as {
     message: string;
     sessionId?: string;
     language?: "tgl" | "ceb" | "en";
@@ -99,7 +99,7 @@ export async function POST(request: NextRequest) {
   // is opt-in by database preference (never trusted from the request body).
   // A bounded history supports explicit recall, not fake persistent facts or
   // memory of every message ever written.
-  let residentMemory = { turns: [] as Array<{ sender: "user" | "ai"; message: string; id: string; created_at: string | null; session_id: string | null }>, remembersOtherChats: false, context: "" };
+  let residentMemory = { turns: [] as Array<{ sender: "user" | "ai"; message: string; id: string; created_at: string | null; session_id: string | null }>, remembersOtherChats: false, context: "", currentTurns: undefined as Array<{sender:"user"|"ai";message:string;id:string;created_at:string|null;session_id:string|null}> | undefined };
   try {
     residentMemory = await getResidentChatMemory(supabase, user.id, sessionId);
   } catch {
@@ -209,6 +209,8 @@ export async function POST(request: NextRequest) {
   // barangay policies, Butuan City code references and Philippine government
   // legal sources. Unverified draft PDFs are never legal authority.
   // Keep this before all models so an LLM cannot fill in missing rules.
+  const resolvedPolicyQuestion = resolvePolicyFollowup(message, residentMemory.currentTurns);
+  if (resolvedPolicyQuestion) message = resolvedPolicyQuestion;
   if (isPolicyQuestion(message)) {
     const grounded = await getVerifiedPolicyAnswer(supabase, message, language);
     const auditRecorded = await writeFallbackAudit(supabase, {
