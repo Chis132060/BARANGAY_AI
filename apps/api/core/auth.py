@@ -42,30 +42,32 @@ async def require_user(authorization: Optional[str]) -> dict[str, Any]:
     return user
 
 
-def require_document_manager(user_id: str) -> None:
-    """Only recognized admin roles may add documents to the shared knowledge base."""
+def require_document_manager(user_id: str, action: str = "create") -> str:
+    """Authorize knowledge operations from the database, never token metadata."""
+    if action not in {"create", "edit"}:
+        raise HTTPException(status_code=403, detail="Invalid document action")
     if not settings.SUPABASE_SERVICE_KEY:
         raise HTTPException(status_code=503, detail="Authorization is not configured")
     try:
         from services.supabase_service import get_supabase_client
-
-        result = (
-            get_supabase_client()
-            .table("users")
-            .select("role:roles(name)")
-            .eq("id", user_id)
-            .maybe_single()
-            .execute()
-        )
-        role = result.data.get("role") if result.data else None
-        if isinstance(role, list):
+        db = get_supabase_client()
+        result = db.table("users").select("role_id,role:roles(name)").eq("id",user_id).maybe_single().execute()
+        account = result.data or {}
+        role = account.get("role")
+        if isinstance(role,list):
             role = role[0] if role else None
-        role_name = role.get("name") if isinstance(role, dict) else None
+        name = role.get("name") if isinstance(role,dict) else None
+        if name not in {"Super Admin","Barangay Captain","Secretary","Staff"}:
+            raise HTTPException(status_code=403, detail="Document management permission required")
+        if name not in {"Super Admin","Barangay Captain"}:
+            rows = db.table("permissions").select(f"module,can_{action}").eq("role_id",account["role_id"]).in_("module",["documents","*"]).execute().data or []
+            if not any(row.get(f"can_{action}") is True for row in rows):
+                raise HTTPException(status_code=403, detail="Document management permission required")
+        return name
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(status_code=503, detail="Unable to verify document permissions")
-
-    if role_name not in {"Super Admin", "Barangay Captain", "Secretary", "Staff"}:
-        raise HTTPException(status_code=403, detail="Document management permission required")
 
 
 # Best-effort worker-local quota; production also needs a shared edge/Redis quota.
