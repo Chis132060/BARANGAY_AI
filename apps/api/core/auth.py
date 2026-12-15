@@ -81,20 +81,25 @@ CHAT_QUOTA_PER_MINUTE = max(1, min(60, int(os.getenv("CHAT_QUOTA_PER_MINUTE", "2
 async def require_chat_access(authorization: Optional[str]) -> dict[str, Any]:
     """Require a verified user and bound billable chat requests per worker."""
     user = await require_user(authorization)
+    await enforce_chat_quota(user["id"])
+    return user
+
+
+async def enforce_chat_quota(user_id: str) -> None:
+    """Limit billable chat after authentication and local safety handling."""
     now = time.monotonic()
     async with _voice_quota_lock:
         if len(_voice_quota) > 10000:
             for key, (_, expiry) in list(_voice_quota.items()):
                 if expiry <= now:
                     del _voice_quota[key]
-        key = f"chat:{user['id']}"
+        key = f"chat:{user_id}"
         count, expiry = _voice_quota.get(key, (0, now + VOICE_WINDOW_SECONDS))
         if expiry <= now:
             count, expiry = 0, now + VOICE_WINDOW_SECONDS
         if count >= CHAT_QUOTA_PER_MINUTE:
             raise HTTPException(status_code=429, detail="Chat usage limit reached. Please try again shortly.")
         _voice_quota[key] = (count + 1, expiry)
-    return user
 
 
 async def require_voice_access(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
