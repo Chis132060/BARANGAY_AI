@@ -5,7 +5,6 @@ Generation 2 AI Brain - Bounded Agentic DAG
 import time
 import json
 import logging
-import hashlib
 from typing import List, Dict, Any, Optional
 from langchain_core.messages import HumanMessage, SystemMessage
 
@@ -92,73 +91,28 @@ class BoundedOrchestrator:
         return [chunk for chunk in chunks if chunk]
 
     async def ingest_document(self, doc_id: str, text: str, metadata: Optional[dict] = None) -> int:
-        """Store idempotent knowledge chunks and queue them for embeddings."""
+        """Atomically store the draft and its chunks. Queueing never publishes text."""
         document_chunks = self._chunk_document(text)
         if not document_chunks:
             return 0
-
-        metadata = metadata or {}
-        stored_chunks: List[Dict[str, Any]] = []
-        for chunk_index, content in enumerate(document_chunks):
-            content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
-            raw_source_type = str(metadata.get("source_type") or "LOCAL").strip().upper()
-            chunk_source_type = "WEB" if raw_source_type == "WEB" else "LOCAL"
-            row = {
-                "doc_id": doc_id,
-                "chunk_index": chunk_index,
-                "content": content,
-                "metadata": metadata,
-                "content_hash": content_hash,
-                "source_type": chunk_source_type,
-                "source_domain": metadata.get("source_domain"),
-                "trust_level": metadata.get("trust_level", "VERIFIED"),
-                # Publishing is a separate, reviewed action. Ingestion must never
-                # make newly uploaded material resident-visible by default.
-                "audience": "staff",
-                "publication_status": "draft",
-            }
-            legacy_row = {
-                k: v for k, v in row.items() if k not in ("audience", "publication_status")
-            }
-
-            existing = (
-                self.supabase.table("knowledge_chunks")
-                .select("id")
-                .eq("doc_id", doc_id)
-                .eq("chunk_index", chunk_index)
-                .limit(1)
-                .execute()
-            )
-            if existing.data:
-                chunk_id = existing.data[0]["id"]
-                try:
-                    self.supabase.table("knowledge_chunks").update(row).eq("id", chunk_id).execute()
-                except Exception as col_err:
-                    if "PGRST204" not in str(col_err) and "42703" not in str(col_err):
-                        raise
-                    self.supabase.table("knowledge_chunks").update(legacy_row).eq("id", chunk_id).execute()
-            else:
-                try:
-                    inserted = self.supabase.table("knowledge_chunks").insert(row).execute()
-                except Exception as col_err:
-                    if "PGRST204" not in str(col_err) and "42703" not in str(col_err):
-                        raise
-                    inserted = self.supabase.table("knowledge_chunks").insert(legacy_row).execute()
-                if not inserted.data:
-                    raise RuntimeError(f"Knowledge chunk insert returned no row for document {doc_id}")
-                chunk_id = inserted.data[0]["id"]
-
-            stored_chunks.append({"id": chunk_id})
-
+        result = self.supabase.rpc("store_knowledge_draft", {
+            "p_doc_id": doc_id, "p_text": text.strip(), "p_chunks": document_chunks,
+        }).execute().data
+        if not isinstance(result, int) or result != len(document_chunks):
+            raise RuntimeError("Draft ingestion did not verify stored chunk count")
+        # Indexing is separately retryable. No draft is published by this action.
+        from services.ai.embeddings import embedding_manager
+        from services.ai.embeddings.queue import EmbeddingQueue
+        import asyncio
+        def index():
+            queue = EmbeddingQueue(embedding_manager)
+            queue.enqueue_document(doc_id)
+            queue.process_queue(document_id=doc_id, max_batches=1)
         try:
-            from services.ai.embeddings import embedding_manager
-            from services.ai.embeddings.queue import EmbeddingQueue
-
-            EmbeddingQueue(embedding_manager).add_jobs(doc_id, stored_chunks)
+            await asyncio.to_thread(index)
         except Exception as error:
-            logger.warning("Knowledge chunks stored but embedding jobs were not queued: %s", error)
-
-        return len(stored_chunks)
+            logger.warning("Draft stored; indexing requires retry (%s)", type(error).__name__)
+        return result
 
     async def generate_response(self, query: str, session_id: Optional[str] = None, user_id: Optional[str] = None, language: str = "tgl") -> dict:
         start = time.time()
