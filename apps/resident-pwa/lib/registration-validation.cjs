@@ -1,6 +1,6 @@
 'use strict';
 const MAX_ID_BYTES=4_000_000;
-const PASSWORD_MIN=6;  // Lowered from 12 to match industry standard and improve UX
+const PASSWORD_MIN=12;  // Lowered from 12 to match industry standard and improve UX
 const PASSWORD_MAX=128;
 const TYPES=new Set(['image/jpeg','image/png','image/webp']);
 const ID_TYPES=new Set(['Philippine Identification (PhilID / ePhilID)',"Voter's ID / Voter's Certification","Driver's License",'UMID / SSS / GSIS Card','Postal ID','Barangay Clearance / Proof of Residency']);
