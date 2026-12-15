@@ -43,6 +43,7 @@ function validateId(id: string) {
   }
 }
 
+const LEGACY_PUBLIC_IDS = new Set(["03673466-832c-432d-85d5-e0a17b7cc627","078ada85-2dce-49ff-8a05-f8491d04e9be","0cefd7dd-6e0e-48da-bba1-3f25c51e137b","0fb6aa02-44db-4eb0-9bdd-b7e0df8db9a8","26ed3e47-d75e-4786-bed5-417bd432a43d","2abcc93a-634c-551c-b37a-b7a6c4ea2e03","2b5c702e-57ad-4893-a054-4233fe2c2c52","3aed956e-0641-454a-bf0f-1ff4b358681e","453bd742-d45d-499e-99ff-86e83ce1cc66","45c02b3e-02b3-491d-a80e-e5feafb483ac","4a6ee5de-39f2-45c2-ae74-e4ca5e02058f","4f3830e1-80ff-412b-8a3c-a21992d0c29a","7382f247-ab45-5089-9d4f-2ae6ab2aba1c","88277fa9-a8f1-4537-9d8b-c95d29365a72","ca1c668c-67b4-4364-b2ca-ac5d0b26ff11","d1c4ab22-8bb9-4d91-8037-af8559ccdbbd","dd59950f-5128-4e0b-b794-d29c4c357fc4"]);
 const LEGACY_FIELDS = "id,title,source_type,audience,status,created_at";
 const MODERN_FIELDS = "id,title,source_type,audience,status,created_at,description,source_reference,revision_of,extracted_text";
 type LegacyKnowledgeRow = {id:string;title:string;source_type:string;audience:Audience;status:string;created_at:string};
@@ -143,6 +144,24 @@ export async function viewKnowledgeDocument(id: string) {
       throw new Error("Document not found or not permitted.");
     }
     doc = {...row,description:null,source_reference:null,revision_of:null,extracted_text:null};
+    // Bounded compatibility only for frozen public references. The reader
+    // independently verifies the authenticated user and the current document.
+    if (doc.audience === "public" && doc.status === "active" && LEGACY_PUBLIC_IDS.has(id)) {
+      const {data:{session}} = await actor.session.auth.getSession();
+      const base = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/+$/, "");
+      const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      if (!session?.access_token || !base || !anon) throw new Error("Document management permission required.");
+      const response = await fetch(base + "/functions/v1/knowledge-legacy-reader", {
+        method:"POST", headers:{"Content-Type":"application/json",apikey:anon,Authorization:"Bearer "+session.access_token},
+        body:JSON.stringify({id}),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(30000),
+      });
+      if (!response.ok) throw new Error("The indexed document text could not be loaded.");
+      const payload = await response.json();
+      const recovered = payload?.chunks;
+      if (!Array.isArray(recovered) || recovered.length < 1 || recovered.length > 5 ||
+          recovered.some(c=>!Number.isInteger(c?.chunk_index)||typeof c?.content!=="string")) throw new Error("The indexed document text could not be loaded.");
+      return assembleKnowledgeDocument(doc,recovered);
+    }
     access = {...actor,admin:createAdminClient()};
   } else {
     access = {...actor,admin:createAdminClient()};
@@ -161,6 +180,10 @@ export async function viewKnowledgeDocument(id: string) {
     if (!data || data.length < 200) break;
     if (chunks.length > 2000) throw new Error("Document is too large for the in-app editor.");
   }
+  return assembleKnowledgeDocument(doc,chunks);
+}
+
+function assembleKnowledgeDocument(doc: KnowledgeRow,chunks: Array<{chunk_index:number;content:string}>) {
   // Original files are not stored by the legacy uploader. Reconstruct indexed
   // text, removing exact overlapping chunk boundaries where possible.
   let text = "";

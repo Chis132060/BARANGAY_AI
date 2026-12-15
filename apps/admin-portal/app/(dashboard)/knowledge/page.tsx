@@ -468,7 +468,7 @@ export default function KnowledgePage() {
           {/* Documents list */}
           <div className="lg:col-span-3 space-y-3">
             <h2 className="text-sm font-bold text-gray-800">Knowledge Documents ({listError || refreshing ? "—" : docs.length})</h2>
-            {!refreshing && !listError && !migrationReady && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Existing document records are available. Viewing stored text requires a working server credential. Index status is unverified; uploads, revisions, re-indexing and publication are paused until the database upgrade is complete.</div>}
+            {!refreshing && !listError && !migrationReady && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Existing public legacy references can be opened through a read-only recovery reader. Editing and indexing require the database upgrade. Index status is unverified; uploads, revisions, re-indexing and publication are paused until the database upgrade is complete.</div>}
             {listError ? <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{listError} <button type="button" onClick={loadDocs} className="font-bold underline">Retry</button></div> : refreshing && docs.length === 0 ? (
               <div role="status" aria-busy="true" className="space-y-3"><span className="text-sm text-gray-500">Loading knowledge documents…</span>{Array.from({length:5},(_,i)=><div key={i} className="h-20 rounded-2xl bg-gray-200 motion-safe:animate-pulse" />)}</div>
             ) : docs.length === 0 ? (
