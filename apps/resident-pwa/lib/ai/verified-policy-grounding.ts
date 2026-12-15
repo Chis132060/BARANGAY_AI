@@ -56,8 +56,12 @@ const STOPWORDS = new Set([
   "hey", "hello", "could", "give", "tell", "show", "please", "kayo", "ate", "ako", "aking", "mo", "naman", "din", "na", "sige",
 ]);
 
+function republicActNumbers(value: string): string[] {
+  return [...new Set(Array.from(value.matchAll(/\b(?:r\s*\.?\s*a\s*\.?|republic\s+act)\s*(?:no\.?\s*)?(\d{3,6})\b/gi), match => match[1]))];
+}
+
 export function isPolicyQuestion(message: string): boolean {
-  return /(?:^|[^a-z])(?:polic(?:y|ies|ys)|polisiya|ordinance|ordinances|ordinansa|ordinansiya|patakaran|batas|balaod|lagda|curfew|multa|fine|penalty|penalties|noise|karaoke|regulation|regulasyon|zoning|sanitation|solid waste|basura|garbage|smoking|traffic rule|resolution|reklamo|magreklamo|sumbong|kapitbahay|away|gulo|pananakit|nananakit|sinasaktan|sinaktan|binubugbog|bugbog|saktan|pananakot|pinagbabantaan|abuso|abuse|harass(?:ment)?|bastos|threat|banta|marital|asawa|protection order|evacuation|bagyo|baha|disaster|data privacy|jobseeker|job seeker|first time job|senior citizen|pwd|child abuse|bata|bullying|diskriminasyon|discrimination|labor rights)(?:$|[^a-z])/i.test(message);
+  return republicActNumbers(message).length > 0 || /(?:^|[^a-z])(?:polic(?:y|ies|ys)|polisiya|ordinance|ordinances|ordinansa|ordinansiya|patakaran|batas|balaod|lagda|curfew|multa|fine|penalty|penalties|noise|karaoke|regulation|regulasyon|zoning|sanitation|solid waste|basura|garbage|smoking|traffic rule|resolution|reklamo|magreklamo|sumbong|kapitbahay|away|gulo|pananakit|nananakit|sinasaktan|sinaktan|binubugbog|bugbog|saktan|pananakot|pinagbabantaan|abuso|abuse|harass(?:ment)?|bastos|threat|banta|marital|asawa|protection order|evacuation|bagyo|baha|disaster|data privacy|jobseeker|job seeker|first time job|senior citizen|pwd|child abuse|bata|bullying|diskriminasyon|discrimination|labor rights)(?:$|[^a-z])/i.test(message);
 }
 
 function isPersonalSafetyDisclosure(message: string): boolean {
@@ -259,6 +263,31 @@ export async function getVerifiedPolicyAnswer(
     }
   }
 
+  const requestedActs = republicActNumbers(message);
+  // Explicit act numbers must match the verified national-law title exactly.
+  // Do not substitute another law or unrelated document-service entries.
+  if (requestedActs.length && !isPersonalSafetyDisclosure(message)) {
+    const matched = items.filter(item =>
+      item.citation.startsWith("Philippine national law:") &&
+      requestedActs.some(number => republicActNumbers(item.title).includes(number)));
+    const missing = requestedActs.filter(number =>
+      !matched.some(item => republicActNumbers(item.title).includes(number)));
+    const heading = language === "en" ? "From the verified national-law registry:" :
+      language === "ceb" ? "Gikan sa verified nga rehistro sa nasudnong balaod:" :
+      "Mula sa verified na rehistro ng pambansang batas:";
+    const unavailable = missing.length ? (language === "en" ?
+      "No published, verified reference found for " : language === "ceb" ?
+      "Walay nakitang published ug verified nga reference para sa " :
+      "Walang nakitang published at verified na sanggunian para sa ") +
+      missing.map(number => "RA " + number).join(", ") + "." : "";
+    return {
+      answer: [matched.length ? heading + "\n\n" + matched.map(item =>
+        item.title + "\n" + excerpt(item.body, [], 1800) + "\n" + item.scope).join("\n\n") : "", unavailable].filter(Boolean).join("\n\n"),
+      citations: matched.map(item => item.citation),
+      context_used: matched.length > 0,
+      flagged: missing.length > 0,
+    };
+  }
   const terms = significantTerms(message);
   // Generic "give me a policy" is an invitation to converse, not to select
   // an arbitrary law (formerly the first row, e.g. Data Privacy).
