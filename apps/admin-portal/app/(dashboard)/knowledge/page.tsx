@@ -27,9 +27,9 @@ interface AuditLog {
   id: string;
   query_text: string;
   response_text: string;
-  model_used: string;
-  latency_ms: number;
-  flagged: boolean;
+  model_used: string | null;
+  latency_ms: number | null;
+  flagged: boolean | null;
   flag_reason: string | null;
   created_at: string;
 }
@@ -69,6 +69,9 @@ export default function KnowledgePage() {
   const [statusBusy, setStatusBusy] = useState<string | null>(null);
   const [auditLoading, setAuditLoading] = useState(true);
   const [auditError, setAuditError] = useState("");
+  const [auditLastUpdated, setAuditLastUpdated] = useState<Date | null>(null);
+  const [auditReviewOnly, setAuditReviewOnly] = useState(false);
+  const auditInFlight = useRef(false);
 
   // Upload form state
   const [title, setTitle] = useState("");
@@ -96,21 +99,41 @@ export default function KnowledgePage() {
   }, []);
 
   const loadAuditLogs = useCallback(async () => {
+    if (auditInFlight.current) return;
+    auditInFlight.current = true;
     setAuditLoading(true);
-    setAuditError("");
     try {
       const { data, error } = await supabase.from("ai_audit_logs")
-        .select("*").order("created_at", { ascending: false }).limit(50);
+        .select("id,query_text,response_text,model_used,latency_ms,flagged,flag_reason,created_at")
+        .order("created_at", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false }).limit(50);
       if (error) throw error;
       setAuditLogs(data ?? []);
-    } catch { setAuditError("AI audit logs could not be loaded."); }
-    finally { setAuditLoading(false); }
+      setAuditLastUpdated(new Date());
+      setAuditError("");
+    } catch { setAuditError("Refresh failed. Previously loaded records may be stale."); }
+    finally { auditInFlight.current = false; setAuditLoading(false); }
   }, [supabase]);
 
   useEffect(() => {
     loadDocs();
     loadAuditLogs();
   }, [loadDocs, loadAuditLogs]);
+
+  // Poll only when the audit tab is visible. No new database grants.
+  useEffect(() => {
+    if (activeTab !== "audit") return;
+    const refreshVisible = () => { if (document.visibilityState === "visible") void loadAuditLogs(); };
+    refreshVisible();
+    const timer = window.setInterval(refreshVisible, 15000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    window.addEventListener("focus", refreshVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+      window.removeEventListener("focus", refreshVisible);
+    };
+  }, [activeTab, loadAuditLogs]);
 
   // ── Upload flow ───────────────────────────────────────────────────────────
 
@@ -276,13 +299,18 @@ export default function KnowledgePage() {
 
   // ── Stats ─────────────────────────────────────────────────────────────────
 
+  const measuredAudits = auditLogs.filter(l => typeof l.latency_ms === "number" && Number.isFinite(l.latency_ms) && l.latency_ms > 0);
+  const needsReview = (l: AuditLog) => l.flagged === true || /fallback|unknown-provider|audit-recovery/i.test(l.model_used ?? "") || /^(?:AGENT|BACKEND)_AUDIT_RECOVERY$/.test(l.query_text);
+  const reviewCount = auditLogs.filter(needsReview).length;
+  const displayedAuditLogs = auditReviewOnly ? auditLogs.filter(needsReview) : auditLogs;
+  const pht = (value: string | Date) => (typeof value === "string" ? new Date(value) : value).toLocaleString("en-PH", { timeZone: "Asia/Manila" });
   const stats = {
     total: docs.length,
     active: docs.filter((d) => d.status === "active").length,
     flagged: auditLogs.filter((l) => l.flagged).length,
-    avgLatency: auditLogs.length
-      ? Math.round(auditLogs.reduce((a, l) => a + l.latency_ms, 0) / auditLogs.length)
-      : 0,
+    avgLatency: measuredAudits.length
+      ? Math.round(measuredAudits.reduce((a, l) => a + (l.latency_ms ?? 0), 0) / measuredAudits.length)
+      : null,
   };
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -315,8 +343,8 @@ export default function KnowledgePage() {
         {[
           { label: "Total Docs", value: listError || refreshing ? "—" : stats.total, icon: FileText, color: "text-blue-600 bg-blue-50" },
           { label: "Active Docs", value: listError || refreshing ? "—" : stats.active, icon: CheckCircle, color: "text-green-600 bg-green-50" },
-          { label: "Flagged Queries", value: auditError || auditLoading ? "—" : stats.flagged, icon: AlertTriangle, color: "text-red-600 bg-red-50" },
-          { label: "Avg Latency", value: auditError || auditLoading ? "—" : `${stats.avgLatency}ms`, icon: BarChart2, color: "text-purple-600 bg-purple-50" },
+          { label: "Flagged (last 50)", value: auditError || (auditLoading && !auditLastUpdated) ? "—" : stats.flagged, icon: AlertTriangle, color: "text-red-600 bg-red-50" },
+          { label: "Avg Latency", value: auditError || stats.avgLatency === null ? "—" : `${stats.avgLatency}ms`, icon: BarChart2, color: "text-purple-600 bg-purple-50" },
         ].map(({ label, value, icon: Icon, color }) => (
           <div key={label} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 flex items-center gap-3">
             <div className={`h-10 w-10 rounded-xl flex items-center justify-center ${color}`}>
@@ -556,16 +584,31 @@ export default function KnowledgePage() {
       {/* ── AUDIT LOG TAB ─────────────────────────────────────────────────── */}
       {activeTab === "audit" && (
         <div className="space-y-3">
-          <h2 className="text-sm font-bold text-gray-800">
-            AI Audit Logs — Last 50 interactions
-          </h2>
-          {auditError ? <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-700">{auditError}</p> : auditLoading && auditLogs.length === 0 ? <div role="status" className="space-y-3"><p>Loading AI audit logs…</p>{Array.from({length: 4}, (_, i) => <div key={i} className="h-20 rounded-xl bg-gray-200 motion-safe:animate-pulse" />)}</div> : auditLogs.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-gray-800">AI Audit Logs — Latest 50 saved interactions</h2>
+              <p className="mt-1 text-xs text-gray-500" role="status">{auditLoading ? "Refreshing…" : auditLastUpdated ? "Last refreshed: " + pht(auditLastUpdated) + " PHT" : "Not yet refreshed"} · Updates every 15 seconds while visible</p>
+            </div>
+            <button type="button" onClick={()=>void loadAuditLogs()} disabled={auditLoading} className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs font-medium disabled:opacity-50"><RefreshCw className="mr-1 inline h-3 w-3"/> Refresh logs</button>
+          </div>
+          <div className="rounded-xl border border-gray-200 bg-white p-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" aria-pressed={!auditReviewOnly} onClick={()=>setAuditReviewOnly(false)} className="rounded-lg border px-3 py-2 text-xs font-medium">All saved ({auditLogs.length})</button>
+              <button type="button" aria-pressed={auditReviewOnly} onClick={()=>setAuditReviewOnly(true)} className="rounded-lg border px-3 py-2 text-xs font-medium">Needs review ({reviewCount})</button>
+            </div>
+            <p className="text-xs text-gray-500">Use flagged or fallback responses to identify knowledge gaps. Review and anonymize recurring questions before publishing approved FAQ answers. Chat logs are not training data and are never automatically published. Only successfully persisted audit records appear here.</p>
+            <p className="text-xs text-gray-500">Latest saved interaction: {auditLogs[0]?.created_at ? pht(auditLogs[0].created_at) + " PHT" : "None recorded"} · Latency measured for {measuredAudits.length} of {auditLogs.length} records.</p>
+          </div>
+          {auditError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-700">{auditError}</p>}
+          {auditLoading && auditLogs.length === 0 ? <div role="status" className="space-y-3"><p>Loading AI audit logs…</p>{Array.from({length: 4}, (_, i) => <div key={i} className="h-20 rounded-xl bg-gray-200 motion-safe:animate-pulse" />)}</div> : auditLogs.length === 0 ? (
             <div className="bg-white rounded-2xl border border-dashed border-gray-200 p-10 text-center text-gray-400">
               <Eye className="h-8 w-8 mx-auto mb-2 opacity-40" />
               <p className="text-sm">No audit logs yet. They appear after residents chat with the AI.</p>
             </div>
+          ) : displayedAuditLogs.length === 0 ? (
+            <p className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-500">No saved interactions match this review filter.</p>
           ) : (
-            auditLogs.map((log) => (
+            displayedAuditLogs.map((log) => (
               <div
                 key={log.id}
                 className={`bg-white rounded-2xl border shadow-sm p-4 space-y-2 ${
@@ -585,13 +628,16 @@ export default function KnowledgePage() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0 text-[10px] text-gray-400">
                     <Clock className="h-3 w-3" />
-                    {log.latency_ms}ms
-                    <span>{new Date(log.created_at).toLocaleString()}</span>
+                    {typeof log.latency_ms === "number" && log.latency_ms > 0 ? `${log.latency_ms}ms` : "Not measured"}
+                    <span>{log.created_at ? pht(log.created_at) + " PHT" : "Unknown time"}</span>
                   </div>
                 </div>
-                <p className="text-xs text-gray-500 line-clamp-2 leading-relaxed">
-                  A: {log.response_text}
-                </p>
+                <p className="text-xs text-gray-500">Source / model: {log.model_used || "Unknown"}</p>
+                <details className="text-xs text-gray-600">
+                  <summary className="cursor-pointer font-medium">View full saved question and answer</summary>
+                  <p className="mt-2 whitespace-pre-wrap break-words">Q: {log.query_text}</p>
+                  <p className="mt-2 whitespace-pre-wrap break-words">A: {log.response_text}</p>
+                </details>
                 {log.flagged && log.flag_reason && (
                   <p className="text-[10px] text-red-600 font-medium bg-red-100 px-2 py-1 rounded-lg flex items-center gap-1">
                     <AlertTriangle className="h-3 w-3 shrink-0" />
