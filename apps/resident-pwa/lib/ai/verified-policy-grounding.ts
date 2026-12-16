@@ -81,7 +81,11 @@ export function publicPolicyAuditQuestion(original: string, resolved: string): s
   const words = normalized.replace(/\b\d{4}\s*[-–—]\s*\d{4}\b/g," ").replace(/\b(?:ra|republic act)\s*(?:no\.?\s*)?\d{3,6}\b/g,"ra");
   const allowed = /^(?:\s|[?.,!]|\b(?:what|is|the|are|of|in|about|explain|list|show|me|please|tell|which|ordinance|ordinances|ordinansa|ordinansiya|butuan|city|barangay|tandang|sora|policy|policies|law|laws|ra|ano|ang|mga|ng|sa|unsa|unsay|naa|pasabot|aning|anin|balaod|batas|po|no)\b)+$/i;
   if (raw.length <= 180 && /^[\p{L}\p{N}\s?.,!–—-]+$/u.test(raw) && isExplicitOrdinanceQuestion(normalized) && allowed.test(words)) return raw;
-  return "POLICY_QUERY:" + (ordinanceNumbers(resolved).slice(0,5).join(", ") || republicActNumbers(resolved).slice(0,5).map(n=>"RA "+n).join(", ") || "general");
+  // Only a server-resolved, fixed-format follow-up may preserve its ordinance number.
+  if (/^Explain Butuan Ordinance \d{4}-\d{4}$/i.test(resolved) && /^(?:unsay naa ana|unsa na|what is that|explain that|ano iyon|ano yan)[?!.\s]*$/i.test(raw)) {
+    return "POLICY_QUERY:" + ordinanceNumbers(resolved)[0];
+  }
+  return "POLICY_QUERY:general";
 }
 
 export function isPolicyQuestion(message: string): boolean {
@@ -392,7 +396,7 @@ export async function getVerifiedPolicyAnswer(
         : language === "ceb"
           ? "Mao ni ang verified nga mga balaod ug polisiya nga may kalabotan sa Tandang Sora:"
           : "Oo, narito ang mga verified na patakarang maaaring naaangkop sa Barangay Tandang Sora:";
-      const disclosure = language === "en"
+      const disclosure = cityOrdinance ? (language === "ceb" ? "Kini mga ordinansa sa Butuan City, dili mga ordinansa nga gi-isyu sa barangay." : language === "tgl" ? "Mga ordinansa ito ng Butuan City, hindi mga ordinansang inilabas ng barangay." : "These are Butuan City ordinances, not barangay-issued ordinances.") : language === "en"
         ? (localCount ? "Barangay-issued rules are distinct from Butuan City ordinances."
           : "No signed, verified Tandang Sora-issued ordinance is published in the approved registry yet. The items above are BUTUAN CITY ordinances, not separate barangay laws.")
         : language === "ceb"

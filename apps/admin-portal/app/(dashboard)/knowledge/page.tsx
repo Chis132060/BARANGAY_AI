@@ -322,6 +322,7 @@ export default function KnowledgePage() {
   const needsReview = (l: AuditLog) => l.flagged === true || /fallback|unknown-provider|audit-recovery/i.test(l.model_used ?? "") || /^(?:AGENT|BACKEND)_AUDIT_RECOVERY$/.test(l.query_text);
   const reviewCount = auditLogs.filter(needsReview).length;
   const displayedAuditLogs = auditReviewOnly ? auditLogs.filter(needsReview) : auditLogs;
+  const isPrivateAuditCategory = (query: string) => /^(?:POLICY_QUERY:|SERVICE_FAQ:|SERVICE_INFO$|VERIFIED_RESIDENT_CONCERN$|VERIFIED_WELFARE_GUIDANCE$|RESIDENT_CHAT_MEMORY_RECALL$|LOCAL_FORM_NAVIGATION$|OFFLINE_FALLBACK$|(?:AGENT|BACKEND)_AUDIT_RECOVERY$)/.test(query);
   const pht = (value: string | Date) => (typeof value === "string" ? new Date(value) : value).toLocaleString("en-PH", { timeZone: "Asia/Manila" });
   const stats = {
     total: docs.length,
@@ -621,7 +622,7 @@ export default function KnowledgePage() {
               <button type="button" aria-pressed={!auditReviewOnly} onClick={()=>setAuditReviewOnly(false)} className="rounded-lg border px-3 py-2 text-xs font-medium">All saved ({auditLogs.length})</button>
               <button type="button" aria-pressed={auditReviewOnly} onClick={()=>setAuditReviewOnly(true)} className="rounded-lg border px-3 py-2 text-xs font-medium">Needs review ({reviewCount})</button>
             </div>
-            <p className="text-xs text-gray-500">Use flagged or fallback responses to identify knowledge gaps. Review and anonymize recurring questions before publishing approved FAQ answers. Chat logs are not training data and are never automatically published. Only successfully persisted audit records appear here.</p>
+            <p className="text-xs text-gray-500">Use flagged or fallback responses to identify knowledge gaps. Review and anonymize recurring questions before publishing approved FAQ answers. Chat logs are not training data and are never automatically published. Only successfully persisted audit records appear here. Some questions are saved as privacy-protected categories; public ordinance questions and verified form navigation may be shown directly. Local offline and emergency guidance are intentionally not audited as ordinary conversations.</p>
             <p className="text-xs text-gray-500">Latest saved interaction: {auditLogs[0]?.created_at ? pht(auditLogs[0].created_at) + " PHT" : "None recorded"} · Latency measured for {measuredAudits.length} of {auditLogs.length} records.</p>
           </div>
           {auditError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-700">{auditError}</p>}
@@ -648,7 +649,7 @@ export default function KnowledgePage() {
                       </span>
                     )}
                     <p className="text-xs font-semibold text-gray-700 truncate">
-                      Q: {log.query_text}
+                      {isPrivateAuditCategory(log.query_text) ? "Privacy-protected category: " : "Q: "}{log.query_text}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 text-[10px] text-gray-400">
@@ -660,7 +661,7 @@ export default function KnowledgePage() {
                 <p className="text-xs text-gray-500">Source / model: {log.model_used || "Unknown"}</p>
                 <details className="text-xs text-gray-600">
                   <summary className="cursor-pointer font-medium">View full saved question and answer</summary>
-                  <p className="mt-2 whitespace-pre-wrap break-words">Q: {log.query_text}</p>
+                  <p className="mt-2 whitespace-pre-wrap break-words">{isPrivateAuditCategory(log.query_text) ? "Privacy-protected category: " : "Q: "}{log.query_text}</p>
                   <p className="mt-2 whitespace-pre-wrap break-words">A: {log.response_text}</p>
                 </details>
                 <button type="button" onClick={beginAuditDraft} disabled={uploading || fileReading || openingDoc !== null || !!auditError} className="rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700 disabled:opacity-50">Create verified FAQ draft</button>
