@@ -51,6 +51,10 @@ const AUDIENCE_BADGE: Record<string, string> = {
 export default function KnowledgePage() {
   const supabase = useMemo(() => createClient(), []);
 
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [page, setPage] = useState(1);
+  const [showUpload, setShowUpload] = useState(false);
   const [docs, setDocs] = useState<KnowledgeDoc[]>([]);
   const [migrationReady, setMigrationReady] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -204,6 +208,7 @@ export default function KnowledgePage() {
     setSourceType("manual"); setAudience("staff");
     setAuditDraft(true); setUploadError(""); setUploadSuccess("");
     setActiveTab("docs");
+    setShowUpload(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -216,6 +221,7 @@ export default function KnowledgePage() {
       const doc = result.document;
       if (!edit) { setViewing(doc); return; }
       setAuditDraft(false); setAuditDraftVerified(false);
+      setShowUpload(true);
       setRevisionOf(doc.id);
       setTitle(doc.title);
       setDescription(doc.description || "");
@@ -321,6 +327,10 @@ export default function KnowledgePage() {
 
   // ── Stats ─────────────────────────────────────────────────────────────────
 
+  const filteredDocs = useMemo(() => docs.filter(doc => (statusFilter === "all" || doc.status === statusFilter) && `${doc.title} ${doc.source_type} ${doc.audience}`.toLowerCase().includes(search.trim().toLowerCase())), [docs, search, statusFilter]);
+  const pageCount = Math.max(1, Math.ceil(filteredDocs.length / 20));
+  const currentPage = Math.min(page, pageCount);
+  const visibleDocs = filteredDocs.slice((currentPage - 1) * 20, currentPage * 20);
   const measuredAudits = auditLogs.filter(l => typeof l.latency_ms === "number" && Number.isFinite(l.latency_ms) && l.latency_ms > 0);
   const needsReview = (l: AuditLog) => l.flagged === true || /fallback|unknown-provider|audit-recovery/i.test(l.model_used ?? "") || /^(?:AGENT|BACKEND)_AUDIT_RECOVERY$/.test(l.query_text);
   const reviewCount = auditLogs.filter(needsReview).length;
@@ -400,10 +410,10 @@ export default function KnowledgePage() {
 
       {/* ── DOCS TAB ───────────────────────────────────────────────────────── */}
       {activeTab === "docs" && (
-        <div className="grid lg:grid-cols-5 gap-6">
+        <div className="space-y-5">
 
           {/* Upload form */}
-          <div className="lg:col-span-2">
+          <div hidden={!showUpload}>
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
               <h2 className="text-sm font-bold text-gray-800 flex items-center gap-2">
                 <Upload className="h-4 w-4 text-blue-500" /> {revisionOf ? "Edit Knowledge Document — New Draft Revision" : auditDraft ? "Create Verified FAQ Draft" : "Upload Knowledge Document"}
@@ -527,8 +537,11 @@ export default function KnowledgePage() {
           </div>
 
           {/* Documents list */}
-          <div className="lg:col-span-3 space-y-3">
-            <h2 className="text-sm font-bold text-gray-800">Knowledge Documents ({listError || refreshing ? "—" : docs.length})</h2>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-bold text-gray-800">Knowledge Documents ({listError || (refreshing && !docs.length) ? "—" : docs.length})</h2><button type="button" onClick={() => setShowUpload(v => !v)} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white">{showUpload ? "Hide upload form" : "Upload knowledge"}</button></div>
+            <div className="flex flex-wrap gap-2"><input aria-label="Search knowledge documents" value={search} onChange={e => {setSearch(e.target.value); setPage(1);}} placeholder="Search document title, law number, type…" className="min-w-[180px] flex-1 rounded-xl border bg-white px-3 py-2 text-sm"/><select aria-label="Filter by status" value={statusFilter} onChange={e => {setStatusFilter(e.target.value); setPage(1);}} className="rounded-xl border bg-white px-3 py-2 text-sm"><option value="all">All statuses</option><option value="active">Active</option><option value="draft">Draft</option><option value="archived">Archived</option></select></div>
+            {!refreshing && !listError && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-gray-600"><span>{filteredDocs.length} matching documents · Page {currentPage} of {pageCount}</span><div className="flex gap-2"><button type="button" disabled={currentPage===1} onClick={()=>setPage(currentPage-1)} className="rounded-lg border px-3 py-1 disabled:opacity-40">Previous</button><button type="button" disabled={currentPage===pageCount} onClick={()=>setPage(currentPage+1)} className="rounded-lg border px-3 py-1 disabled:opacity-40">Next</button></div></div>}
+            {!refreshing && !listError && docs.length > 0 && !filteredDocs.length && <p className="rounded-xl border bg-white p-6 text-sm text-gray-500">No matching documents.</p>}
             {!refreshing && !listError && !migrationReady && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Existing public legacy references can be opened through a read-only recovery reader. Editing and indexing require the database upgrade. Index status is unverified; uploads, revisions, re-indexing and publication are paused until the database upgrade is complete.</div>}
             {listError ? <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{listError} <button type="button" onClick={loadDocs} className="font-bold underline">Retry</button></div> : refreshing && docs.length === 0 ? (
               <div role="status" aria-busy="true" className="space-y-3"><span className="text-sm text-gray-500">Loading knowledge documents…</span>{Array.from({length:5},(_,i)=><div key={i} className="h-20 rounded-2xl bg-gray-200 motion-safe:animate-pulse" />)}</div>
@@ -538,7 +551,7 @@ export default function KnowledgePage() {
                 <p className="text-sm">No documents yet. Upload your first knowledge document.</p>
               </div>
             ) : (
-              docs.map((doc) => {
+              visibleDocs.map((doc) => {
                 const badge = STATUS_BADGE[doc.status] ?? STATUS_BADGE.draft;
                 return (
                   <div
