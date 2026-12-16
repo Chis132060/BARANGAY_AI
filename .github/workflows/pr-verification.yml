@@ -40,6 +40,35 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: 'build-only-placeholder-key'
         run: npm run build --workspace=apps/${{ matrix.app }}
 
+      - name: Install admin browser test runner
+        if: matrix.app == 'admin-portal'
+        run: npm install --no-save --ignore-scripts playwright@1.56.1
+      - name: Install admin browser engines
+        if: matrix.app == 'admin-portal'
+        run: npx playwright install --with-deps chromium firefox
+      - name: Verify all Admin route access gates in isolated local browser
+        if: matrix.app == 'admin-portal'
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: 'https://build-only.invalid'
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: 'build-only-placeholder-key'
+        run: |
+          npm run start --workspace=apps/admin-portal -- --hostname localhost --port 5174 > /tmp/admin-portal.log 2>&1 &
+          for i in $(seq 1 45); do
+            if curl -fsS http://localhost:5174/login >/dev/null; then break; fi
+            sleep 2
+          done
+          mkdir -p qa-evidence
+          set -o pipefail
+          node apps/admin-portal/tests/admin-browser-route-smoke.mjs 2>&1 | tee qa-evidence/admin-browser-routes.log
+      - name: Publish admin route browser evidence
+        if: always() && matrix.app == 'admin-portal'
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-browser-route-evidence
+          path: qa-evidence/admin-browser-routes.log
+          if-no-files-found: warn
+          retention-days: 14
+
   ai-python-syntax:
     name: AI and API Python syntax verification
     runs-on: ubuntu-24.04

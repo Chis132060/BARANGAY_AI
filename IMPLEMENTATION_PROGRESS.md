@@ -22,3 +22,6 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## Shared admin authentication optimization
 - Removed duplicate initial getSession, stabilized browser client, coalesced pending auth notifications and invalidated stale asynchronous role/permission responses. Source regression coverage added. No measured speedup or authenticated runtime verification yet.
+
+## Browser test coverage
+- Added browser runner that discovers all 36 protected Admin routes and tests anonymous access gates on Chromium desktop and Firefox mobile against an isolated local build; CI also checks unauthorized original-PDF access. Authenticated read-only mode can be executed with an explicitly authorized QA browser state, never logs credentials or resident data. Anonymous gate checks do not establish authenticated functionality or performance. New workflow results pending.
