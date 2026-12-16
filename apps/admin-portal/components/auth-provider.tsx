@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { type Session, type User } from "@supabase/supabase-js";
 import { fetchUserPermissions, type PermissionSet, clearPermissionCache } from "@/lib/permissions";
@@ -33,89 +33,74 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [roleId, setRoleId] = useState<string | null>(null);
   const [permissions, setPermissions] = useState<Record<string, PermissionSet>>({});
   const [loading, setLoading] = useState(true);
-  const supabase = createClient();
+  const supabase = useMemo(() => createClient(), []);
+  const generation = useRef(0);
+  const currentRole = useRef<string | null>(null);
 
-  const loadPermissions = useCallback(async (rid: string) => {
+  const refreshPermissions = useCallback(async () => {
+    const rid = currentRole.current;
+    if (!rid) return;
+    const version = generation.current;
+    clearPermissionCache();
     try {
-      const perms = await fetchUserPermissions(rid);
-      setPermissions(perms);
-    } catch (err) {
-      console.error("Error loading permissions:", err);
-      setPermissions({});
+      const next = await fetchUserPermissions(rid);
+      if (version === generation.current && currentRole.current === rid) setPermissions(next);
+    } catch {
+      if (version === generation.current) setPermissions({});
     }
   }, []);
 
-  const refreshPermissions = useCallback(async () => {
-    if (roleId) {
-      clearPermissionCache();
-      await loadPermissions(roleId);
-    }
-  }, [roleId, loadPermissions]);
-
-  const loadUserProfile = useCallback(async (session: Session) => {
-    setUser(session.user);
-    setRole(null);
-    setRoleId(null);
-    setPermissions({});
-
-    try {
-      const { data: userProfile, error } = await supabase
-        .from("users")
-        .select("role_id, role:roles(name)")
-        .eq("id", session.user.id)
-        .single();
-
-      if (error) throw error;
-      if (userProfile) {
-        const rid = userProfile.role_id;
-        const roleName = (userProfile as any).role?.name || null;
-        setRoleId(rid);
-        setRole(roleName);
-        if (rid) await loadPermissions(rid);
-      }
-    } catch (err) {
-      console.error("Error loading admin profile:", err);
-    } finally {
-      setLoading(false);
-    }
-  }, [supabase, loadPermissions]);
-
   useEffect(() => {
     let active = true;
-    void supabase.auth.getSession().then(({ data: { session } }) => {
-      if (!active) return;
-      if (session) void loadUserProfile(session);
-      else setLoading(false);
-    }).catch((err) => {
-      console.error("Error retrieving session:", err);
-      if (active) setLoading(false);
-    });
+    let pending: ReturnType<typeof setTimeout> | undefined;
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (_event, session: Session | null) => {
-        if (session) {
-          setLoading(true);
-          // Do not await Supabase queries inside this callback; Auth keeps an
-          // internal lock while notifying listeners.
-          window.setTimeout(() => {
-            if (active) void loadUserProfile(session);
-          }, 0);
-        } else {
-          setUser(null);
-          setRole(null);
-          setRoleId(null);
-          setPermissions({});
-          clearPermissionCache();
-        }
-        setLoading(false);
+        if (!active) return;
+        const version = ++generation.current;
+        if (pending !== undefined) clearTimeout(pending);
+        currentRole.current = null;
+        setUser(session?.user ?? null);
+        setRole(null);
+        setRoleId(null);
+        setPermissions({});
+        clearPermissionCache();
+        setLoading(Boolean(session));
+        if (!session) return;
+
+        // INITIAL_SESSION supplies the initial state; no redundant getSession.
+        // Defer all Supabase calls outside its auth notification lock.
+        pending = setTimeout(async () => {
+          const isCurrent = () => active && generation.current === version;
+          try {
+            const { data: profile, error } = await supabase.from("users")
+              .select("role_id, role:roles(name)").eq("id", session.user.id).single();
+            if (error) throw error;
+            if (!isCurrent() || !profile?.role_id) return;
+            const relation = Array.isArray(profile.role) ? profile.role[0] : profile.role;
+            const name = relation?.name;
+            if (typeof name !== "string" || !name) return;
+            const next = await fetchUserPermissions(profile.role_id);
+            if (!isCurrent()) return;
+            currentRole.current = profile.role_id;
+            setRoleId(profile.role_id);
+            setRole(name);
+            setPermissions(next);
+          } catch (err) {
+            if (isCurrent()) console.error("Error loading admin profile:", err);
+          } finally {
+            if (isCurrent()) setLoading(false);
+          }
+        }, 0);
       }
     );
-
     return () => {
       active = false;
+      ++generation.current;
+      if (pending !== undefined) clearTimeout(pending);
       subscription.unsubscribe();
     };
-  }, [supabase, loadUserProfile]);
+  }, [supabase]);
 
   function hasPermission(module: string, action: keyof PermissionSet): boolean {
     if (!role) return false;

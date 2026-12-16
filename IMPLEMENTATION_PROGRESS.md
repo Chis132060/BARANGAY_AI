@@ -19,3 +19,6 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 - Base: 212f21148f5c6c6cd22ee4fefa1bbebadecacaf2. Portal quality gates succeeded; other jobs not rechecked here.
 - Added server-side byte validator, immutable service-only checksum metadata, download checksum comparison and response header, additive SQL migration and runtime tests for corrupt/oversized/truncated files. Original text extraction is still browser-side; full structural validation and malicious PDF screening are not implemented. No database changes applied.
 - The new runtime tests use synthetic signature fixtures, not legal documents. Execute npm test --workspace=apps/admin-portal; latest CI evidence pending.
+
+## Shared admin authentication optimization
+- Removed duplicate initial getSession, stabilized browser client, coalesced pending auth notifications and invalidated stale asynchronous role/permission responses. Source regression coverage added. No measured speedup or authenticated runtime verification yet.
