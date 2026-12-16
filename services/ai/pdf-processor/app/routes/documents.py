@@ -1,6 +1,7 @@
 """Document ingestion routes."""
 
-from fastapi import APIRouter, File, UploadFile, Request
+from fastapi import APIRouter, File, UploadFile, Request, Depends, Header
+from secrets import compare_digest
 from typing import Optional
 
 from ..config import settings
@@ -9,7 +10,14 @@ from ..ratelimit import rate_limiter
 from ..schemas.document import ExtractRequest, ExtractResponse, DocumentResult, DocumentMetadata
 from ..services.opendataloader import pdf_service
 
-router = APIRouter()
+def require_internal_token(authorization: Optional[str] = Header(default=None)):
+    expected = settings.PDF_INTERNAL_TOKEN
+    if not expected:
+        raise ServiceError("PROCESSOR_NOT_CONFIGURED", "Internal processor access is not configured.", 503)
+    if not authorization or not compare_digest(authorization.encode(), ("Bearer " + expected).encode()):
+        raise ServiceError("UNAUTHORIZED", "Internal processor authentication required.", 401)
+
+router = APIRouter(dependencies=[Depends(require_internal_token)])
 
 
 def _client_key(request: Request) -> str:
@@ -18,16 +26,8 @@ def _client_key(request: Request) -> str:
 
 @router.post("/documents/extract", response_model=ExtractResponse)
 async def extract_document(payload: ExtractRequest, request: Request):
-    """Extract text from a PDF referenced by an HTTP(S) URL."""
-    rate_limiter.check(_client_key(request), settings.PDF_RATE_LIMIT_PER_MINUTE)
-
-    result = await pdf_service.extract_from_url(payload.file_url, payload.output_format)
-
-    return ExtractResponse(
-        success=True,
-        document=DocumentResult(title=result.get("title"), content=result["content"], format=result["format"]),
-        metadata=DocumentMetadata(pages=result.get("pages"), source=result.get("source")),
-    )
+    """Deprecated remote extraction. Accept authorized original bytes instead."""
+    raise ServiceError("REMOTE_DISABLED", "Remote URL extraction is disabled; upload original PDF bytes.", 410)
 
 
 @router.post("/documents/upload", response_model=ExtractResponse)
@@ -36,7 +36,7 @@ async def upload_document(request: Request, file: UploadFile = File(...)):
     rate_limiter.check(_client_key(request), settings.PDF_RATE_LIMIT_PER_MINUTE)
 
     content_type = (file.content_type or "").lower()
-    expect_pdf = content_type in {"", "application/pdf"} or "pdf" in content_type or "octet-stream" in content_type
+    expect_pdf = content_type in {"", "application/pdf", "application/octet-stream"}
     if not expect_pdf:
         raise ServiceError(
             "INVALID_PDF",
@@ -59,5 +59,5 @@ async def upload_document(request: Request, file: UploadFile = File(...)):
     return ExtractResponse(
         success=True,
         document=DocumentResult(title=result.get("title"), content=result["content"], format=result["format"]),
-        metadata=DocumentMetadata(pages=result.get("pages"), source=result.get("source") or file.filename or None),
+        metadata=DocumentMetadata(pages=result.get("pages"), source=result.get("source") or file.filename or None, structured=result.get("structured"), complete=result.get("complete", False)),
     )

@@ -74,10 +74,36 @@ def parse_pdf(data):
             raise ValueError("Extracted text exceeds ingestion limit.")
     return clean("\n\n".join(pages))
 
+def parse_advanced_pdf(data):
+    """Optional existing processor, using stored bytes, never arbitrary source URLs."""
+    import httpx
+    from urllib.parse import urlparse
+    endpoint=os.environ.get("PDF_PROCESSOR_URL","").rstrip("/")
+    token=os.environ.get("PDF_INTERNAL_TOKEN","")
+    parsed=urlparse(endpoint)
+    if not token or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or (parsed.scheme!="https" and not (parsed.scheme=="http" and (parsed.hostname in {"localhost","127.0.0.1","::1"} or parsed.hostname.endswith(".railway.internal")))):
+        raise ValueError("Internal PDF processor configuration invalid.")
+    # pypdf validates structure and physical page count without rejecting scans.
+    from pypdf import PdfReader
+    reader=PdfReader(io.BytesIO(data),strict=True)
+    if reader.is_encrypted or not 1<=len(reader.pages)<=200:
+        raise ValueError("Encrypted or unsupported page count.")
+    with httpx.Client(timeout=15.0,follow_redirects=False,trust_env=False) as client:
+        response=client.post(endpoint+"/api/v1/documents/upload",headers={"Authorization":"Bearer "+token},
+            files={"file":("original.pdf",data,"application/pdf")})
+        response.raise_for_status()
+        result=response.json()
+    metadata=result.get("metadata",{})
+    if result.get("success") is not True or metadata.get("complete") is not True or metadata.get("pages")!=len(reader.pages) or not metadata.get("structured"):
+        raise ValueError("Advanced extraction incomplete; review required.")
+    return clean(result["document"]["content"])
+
 def parse_original(kind,data):
     if kind not in TYPES or not data or len(data)>MAX_BYTES:
         raise ValueError("Unsupported or oversized original.")
     if kind=="pdf":
+        if os.environ.get("PDF_PROCESSOR_URL"):
+            return parse_advanced_pdf(data)
         return parse_pdf(data)
     if kind=="docx":
         return parse_docx(data)
@@ -92,7 +118,7 @@ def extract_bounded(kind,data):
     try:
         result=subprocess.run([sys.executable,str(Path(__file__).resolve()),kind],input=data,
             stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20,
-            env={"PATH":os.defpath,"PYTHONIOENCODING":"utf-8"},check=False)
+            env={"PATH":os.defpath,"PYTHONIOENCODING":"utf-8",**{name:os.environ[name] for name in ("PDF_PROCESSOR_URL","PDF_INTERNAL_TOKEN") if name in os.environ}},check=False)
         if result.returncode!=0:
             raise ValueError("Original extraction failed or requires OCR/security review.")
         return clean(result.stdout.decode("utf-8"))

@@ -16,6 +16,8 @@ import os
 import socket
 import tempfile
 import uuid
+import io
+from urllib.parse import urlparse
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
@@ -146,13 +148,15 @@ class OpenDataLoaderService:
                 "format": cli_format,
                 "use_struct_tree": False,
             }
-            try:
-                # AI-safety filtering is a core OpenDataLoader capability; enable
-                # it when the installed version supports the keyword argument.
-                opendataloader_pdf.convert(**kwargs, sanitize=True)
-            except TypeError:
-                logger.warning("sanitize option unsupported by installed opendataloader-pdf; falling back")
-                opendataloader_pdf.convert(**kwargs)
+            # Keep default content safety filters and explicit sensitive-data
+            # sanitization. Unsupported options fail closed, never retry unsanitized.
+            kwargs.update(image_output="off", threads="1")
+            if settings.PDF_HYBRID_ENABLED:
+                endpoint = urlparse(settings.PDF_HYBRID_URL)
+                if endpoint.scheme != "http" or endpoint.hostname not in {"127.0.0.1", "localhost", "::1"} or endpoint.username or endpoint.password:
+                    raise ServiceError("INVALID_HYBRID_CONFIG", "Hybrid backend must be local.", 503)
+                kwargs.update(hybrid="docling-fast", hybrid_mode="auto", hybrid_url=settings.PDF_HYBRID_URL, hybrid_fallback=False)
+            opendataloader_pdf.convert(**kwargs, sanitize=True)
 
             # Primary output file: <pdf_stem><suffix>
             outputs = list(tmp_path.glob(f"*.{primary_suffix.lstrip('.')}"))
@@ -172,9 +176,19 @@ class OpenDataLoaderService:
                     status_code=422,
                 )
 
-            pages = self._read_page_count(tmp_path)
-
-            return {"content": content, "format": output_format, "pages": pages}
+            # Count physical pages independently. A highest extracted page number
+            # alone cannot prove coverage. Missing pages remain review-required.
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(data), strict=True)
+            if reader.is_encrypted or not 1 <= len(reader.pages) <= 200:
+                raise ServiceError("INVALID_PDF", "Encrypted or unsupported page count.", 422)
+            physical = len(reader.pages)
+            json_path = pdf_path.with_suffix(".json")
+            structured = json.loads(json_path.read_text(encoding="utf-8"))
+            covered = self._page_numbers(structured)
+            complete = covered == set(range(1, physical + 1))
+            return {"content": content, "format": output_format, "pages": physical,
+                    "structured": structured, "complete": complete}
         except ServiceError:
             raise
         except Exception as exc:
@@ -200,7 +214,7 @@ class OpenDataLoaderService:
         except (ValueError, OSError):
             return None
 
-    def _max_page(self, node) -> Optional[int]:
+    def _page_numbers(self, node) -> set[int]:
         pages = set()
 
         def walk(value) -> None:
@@ -215,15 +229,20 @@ class OpenDataLoaderService:
                     walk(v)
 
         walk(node)
+        return pages
+
+    def _max_page(self, node) -> Optional[int]:
+        pages = self._page_numbers(node)
         return max(pages) if pages else None
 
     async def extract_from_url(self, file_url: str, output_format: str) -> dict:
-        data = await self.download_pdf(file_url)
-        return await self._run_extract(data, output_format, source=file_url)
+        raise ServiceError("REMOTE_DISABLED", "Remote extraction is disabled; upload original bytes.", 410)
 
     async def extract_from_bytes(self, data: bytes, output_format: str) -> dict:
         if not data:
             raise ServiceError("EMPTY_DOCUMENT", "The uploaded file is empty.", status_code=400)
+        if len(data) > settings.PDF_MAX_BYTES:
+            raise ServiceError("PDF_TOO_LARGE", "PDF exceeds the file limit.", 413)
         if not self.is_pdf(data):
             raise ServiceError("INVALID_PDF", "The uploaded file is not a valid PDF.", status_code=422)
         return await self._run_extract(data, output_format, source=None)
