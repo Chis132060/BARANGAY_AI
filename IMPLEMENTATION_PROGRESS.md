@@ -83,3 +83,6 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## Executed verification and hybrid dependency fix
 - Baseline 46cd997 all 3 workflows passed. Commit 7cbeac7 PR run 49839302562: isolated PostgreSQL migration/guard fixture passed (job 153568453734); native PDF suite 33/33 passed including actual multi-column/table extraction; canonical extraction 5/5 passed (job 153568453800). Hybrid OCR job 153568452877 failed before extraction because Ubuntu package tesseract-ocr-tgl was unavailable. Fixed installation to use official Tesseract release 4.00 Tagalog traineddata, with language presence check. Hybrid OCR has not yet passed. All 24 acquisition attempts again failed. New durable-worker CI pending; no production mutations.
+
+## Follow-up regression repair
+- Admin regression run 49839977575 failed because the existing legacy-compatibility fixture did not implement the newly queried processing jobs table. Extended fixture with authorized status, missing schema and denied permission cases; no existing assertions removed. Isolated SQL run 49839977655 job 153570903851 passed including durable job lease checks. Hybrid dependency job 153570903735 failed before OCR; inspect rerun after dependency correction. No production changes.
