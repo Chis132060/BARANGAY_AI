@@ -102,8 +102,8 @@ export async function listKnowledgeDocuments() {
     if (!access.canReadAdmin) query = query.in("audience", ["public", "staff"]);
     return query;
   };
-  const modern = await readList(MODERN_FIELDS);
-  let docs = (modern.data ?? []) as unknown as KnowledgeRow[];
+  const modern = await readList(LEGACY_FIELDS + ",description,source_reference,revision_of");
+  let docs = ((modern.data ?? []) as unknown as Omit<KnowledgeRow,"extracted_text">[]).map(doc => ({...doc,extracted_text:null}));
   let migrationReady = true;
   if (modern.error) {
     if (!missingKnowledgeSchema(modern.error)) throw new Error("Knowledge documents could not be loaded.");
