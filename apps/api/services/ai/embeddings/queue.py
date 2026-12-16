@@ -80,7 +80,7 @@ class EmbeddingQueue:
             query = query.eq("document_id",document_id)
         query.execute()
         attempted = set()
-        for _ in range(max_batches):
+        for _ in range(max(0,min(max_batches,20))):
             query = self.supabase.table("ingestion_jobs").select("job_id,chunk_id,embedding_space_id,provider,retry_count,status").in_("status",["PENDING","RETRY_PENDING"])
             if document_id:
                 query = query.eq("document_id",document_id)
