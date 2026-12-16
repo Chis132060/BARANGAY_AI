@@ -12,9 +12,11 @@ def repair(db,queue,limit=31,execute=False):
         if execute:
             try:
                 queue.enqueue_document(doc_id,retry_failed=True)
-                queue.process_queue(document_id=doc_id,max_batches=1)
+                queue.process_queue(document_id=doc_id,max_batches=20)
                 status=db.rpc("knowledge_index_status",{"p_doc_ids":[doc_id]}).execute().data or []
-                row.update(status="attempted",index=status)
+                index=status[0] if status else {}
+                complete=bool(index.get("total_chunks")) and index.get("indexed_chunks")==index.get("total_chunks") and not index.get("pending_jobs") and not index.get("failed_jobs")
+                row.update(status="indexed" if complete else "incomplete",index=status)
             except Exception as error:
                 row.update(status="failed",error=type(error).__name__)
         report.append(row)
@@ -42,7 +44,7 @@ def main():
     queue=EmbeddingQueue(embedding_manager) if args.execute else None
     report=repair(db,queue,args.limit,args.execute)
     print(json.dumps({"mode":"execute" if args.execute else "dry-run","documents":report},default=str,indent=2))
-    return int(any(r["status"]=="failed" for r in report))
+    return int(any(r["status"] in {"failed","incomplete"} for r in report))
 
 if __name__=="__main__":
     raise SystemExit(main())

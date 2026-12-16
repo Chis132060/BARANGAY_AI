@@ -1,4 +1,6 @@
 from fastapi import FastAPI, Depends, HTTPException, Header
+import asyncio
+from contextlib import asynccontextmanager
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, List
@@ -11,10 +13,26 @@ from graphql_api.security import get_context
 # Load environment variables
 load_dotenv()
 
+@asynccontextmanager
+async def lifespan(app):
+    from services.ai.embeddings.worker import worker_enabled, run_worker
+    stop=asyncio.Event()
+    task=asyncio.create_task(run_worker(stop)) if worker_enabled() else None
+    try:
+        yield
+    finally:
+        if task:
+            stop.set()
+            try:
+                await asyncio.wait_for(task,timeout=35)
+            except asyncio.TimeoutError:
+                task.cancel()
+
 app = FastAPI(
     title="Smart Barangay AI Backend",
     description="FastAPI service for the RAG-enabled chatbot",
-    version="1.0.0"
+    version="1.0.0",
+    lifespan=lifespan
 )
 
 # CORS configuration

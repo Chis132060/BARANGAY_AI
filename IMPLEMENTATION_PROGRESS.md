@@ -58,3 +58,6 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## Master plan — server-only original extraction
 - File selection now performs only size/header checks; PDF and DOCX no longer require browser-readable text. Browser TXT/MD text extraction also removed; selected file is authoritative. Manual entries still require text. API accepts empty submitted text only with a valid original checksum, verifies stored bytes, and rejects original claims on manual records. Advanced and fallback PDF extraction now share structural validation. Added scan-upload regression and empty-text/checksum fixture coverage. Actual hybrid OCR, durable extraction jobs, page/section persistence, and latest CI remain unverified. No production writes.
+
+## Master plan — embedding queue continuation
+- Added opt-in existing API lifespan worker (KNOWLEDGE_EMBEDDING_WORKER_ENABLED, default false), one persisted batch per cycle, bounded poll interval and graceful stop. Existing upload requests remain bounded to one batch; configured worker resumes queued remainder without additional hosting. Existing repair CLI processes up to 20 batches per document and reports incomplete readiness as nonzero exit. Added isolated worker recovery tests. Automatic extraction/publication jobs still pending. No live provider call, production setting, or data change.
