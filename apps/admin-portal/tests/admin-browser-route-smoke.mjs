@@ -25,14 +25,15 @@ for(const [engine,browserType,viewport] of [["chromium",chromium,{width:1366,hei
  const browser=await browserType.launch();
  try {
   const context=await browser.newContext({viewport,...(authenticated?{storageState:process.env.BARANGAY_QA_AUTH_STATE}:{})});
-  const page=await context.newPage();
-  const errors=[];
-  page.on("pageerror",error=>errors.push(error.name));
+  
   for(const path of routes) {
-   const start=performance.now(); errors.length=0;
+   const page=await context.newPage();
+   const errors=[];
+   page.on("pageerror",error=>errors.push(error.name));
+   const start=performance.now();
    try {
     const response=await page.goto(new URL(path,base).href,{waitUntil:"domcontentloaded",timeout:15000});
-    assert.ok(response && response.ok(),"Navigation failed");
+    assert.ok(response && (response.ok() || response.status()===304),"Navigation failed");
     if(authenticated) {
       assert.equal(new URL(page.url()).pathname,path,"Unexpected redirect");
       await page.locator("main").waitFor({state:"visible",timeout:10000});
@@ -45,8 +46,9 @@ for(const [engine,browserType,viewport] of [["chromium",chromium,{width:1366,hei
     assert.equal(errors.length,0,"Uncaught browser error");
     outcomes.push({engine,path,mode:authenticated?"authenticated-read-only":"anonymous-access-gate",ms:Math.round(performance.now()-start),status:"pass"});
    } catch(error) {
-    outcomes.push({engine,path,mode:authenticated?"authenticated-read-only":"anonymous-access-gate",status:"fail",error:error.name});
+    outcomes.push({engine,path,mode:authenticated?"authenticated-read-only":"anonymous-access-gate",status:"fail",error:error.name,detail:String(error.message).slice(0,240)});
    }
+   await page.close();
    console.log(JSON.stringify(outcomes.at(-1)));
   }
   if(!authenticated) {

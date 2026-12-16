@@ -49,3 +49,6 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## Existing embedding repair
 - Production read-only query returned zero ingestion_jobs. Added explicitly authorized bounded repair CLI for existing active documents, dry-run default, provider check, per-document index status evidence and no publication changes. Gemini REST requests explicitly specify the existing 3072-dimensional vector space. Runtime provider and production repair not executed; approval required. Added dry-run test.
+
+## CI regression repair
+- 6cab36d PR run 49827065406: Chromium 36/36 anonymous access gates passed; Firefox 1/36 passed, 35 assertion failures after first navigation. Existing test rejected HTTP 304 cache revalidation as failure; use fresh page per navigation, accept valid 304 only with unchanged redirect/password/error assertions, record assertion message. Root cause remains provisional until retest. API original extraction 3/3, import/collection fixture tests 7/7 passed. Actual source download 0/24 (two already-existing identities skipped). Collection report artifact 17013831480. No imports.
