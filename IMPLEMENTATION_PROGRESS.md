@@ -86,3 +86,5 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## Follow-up regression repair
 - Admin regression run 49839977575 failed because the existing legacy-compatibility fixture did not implement the newly queried processing jobs table. Extended fixture with authorized status, missing schema and denied permission cases; no existing assertions removed. Isolated SQL run 49839977655 job 153570903851 passed including durable job lease checks. Hybrid dependency job 153570903735 failed before OCR; inspect rerun after dependency correction. No production changes.
+
+- Hybrid job 153570903735 successfully installed Tagalog language data but failed pip resolution: Docling hybrid requires HTTPX >=0.28, conflicting with the processor's <0.28 cap. Updated the dedicated processor constraint to >=0.28.1,<1 and retained all API and native extraction tests. Hybrid processing itself still unverified.
