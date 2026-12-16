@@ -15,7 +15,7 @@ load_dotenv()
 
 @asynccontextmanager
 async def lifespan(app):
-    from services.ai.embeddings.worker import worker_enabled, run_worker
+    from services.ingestion.embedding_worker import worker_enabled, run_worker
     stop=asyncio.Event()
     task=asyncio.create_task(run_worker(stop)) if worker_enabled() else None
     try:

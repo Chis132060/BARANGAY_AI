@@ -17,6 +17,8 @@ import socket
 import tempfile
 import uuid
 import io
+import signal
+import sys
 from urllib.parse import urlparse
 from pathlib import Path
 from typing import Optional
@@ -41,6 +43,9 @@ _PDF_MAGIC = b"%PDF-"
 
 
 class OpenDataLoaderService:
+    def __init__(self):
+        self._gate = asyncio.Semaphore(1)
+
     def is_pdf(self, data: bytes) -> bool:
         """Sniff the first bytes of the payload for the PDF magic marker."""
         return data[: len(_PDF_MAGIC)].startswith(_PDF_MAGIC)
@@ -142,6 +147,15 @@ class OpenDataLoaderService:
             pdf_path = tmp_path / f"{uuid.uuid4().hex}.pdf"
             pdf_path.write_bytes(data)
 
+            # Validate structure before starting Java or hybrid extraction.
+            from pypdf import PdfReader
+            reader = PdfReader(io.BytesIO(data), strict=True)
+            if reader.is_encrypted or not 1 <= len(reader.pages) <= 200:
+                raise ServiceError("INVALID_PDF", "Encrypted or unsupported page count.", 422)
+            root=reader.trailer["/Root"]
+            names=root.get("/Names")
+            if "/OpenAction" in root or "/AA" in root or (names and ("/JavaScript" in names.get_object() or "/EmbeddedFiles" in names.get_object())) or any("/AA" in p for p in reader.pages):
+                raise ServiceError("INVALID_PDF", "Active PDF actions or embedded files require review.", 422)
             kwargs = {
                 "input_path": [str(pdf_path)],
                 "output_dir": str(tmp_path),
@@ -178,10 +192,6 @@ class OpenDataLoaderService:
 
             # Count physical pages independently. A highest extracted page number
             # alone cannot prove coverage. Missing pages remain review-required.
-            from pypdf import PdfReader
-            reader = PdfReader(io.BytesIO(data), strict=True)
-            if reader.is_encrypted or not 1 <= len(reader.pages) <= 200:
-                raise ServiceError("INVALID_PDF", "Encrypted or unsupported page count.", 422)
             physical = len(reader.pages)
             json_path = pdf_path.with_suffix(".json")
             structured = json.loads(json_path.read_text(encoding="utf-8"))
@@ -247,33 +257,75 @@ class OpenDataLoaderService:
             raise ServiceError("INVALID_PDF", "The uploaded file is not a valid PDF.", status_code=422)
         return await self._run_extract(data, output_format, source=None)
 
-    async def _run_extract(self, data: bytes, output_format: str, source: Optional[str]) -> dict:
-        """Run extraction in a thread, enforcing a hard wall-clock timeout."""
-        try:
-            result = await asyncio.wait_for(
-                asyncio.to_thread(self._extract_content, data, output_format),
-                timeout=settings.PDF_EXTRACTION_TIMEOUT_SECONDS,
-            )
-        except asyncio.TimeoutError as exc:
-            logger.error("extraction_timeout seconds=%s", settings.PDF_EXTRACTION_TIMEOUT_SECONDS)
-            raise ServiceError(
-                "EXTRACTION_TIMEOUT",
-                "The document took too long to process.",
-                status_code=504,
-            ) from exc
+    def _worker_command(self, source, target, fmt):
+        return [sys.executable,"-m","app.services.opendataloader","--worker",str(source),str(target),fmt]
 
-        # Derive a human-readable title from the source when we have one.
-        title = None
-        if source:
+    async def _execute_worker(self, data, output_format):
+        """Bound the native process and its Java descendants, not merely the wait."""
+        with tempfile.TemporaryDirectory(prefix="barangay-pdf-job-") as temp:
+            source=Path(temp)/"input.pdf"
+            target=Path(temp)/"result.json"
+            source.write_bytes(data)
+            env={**os.environ,"JAVA_TOOL_OPTIONS":"-Xmx512m -XX:MaxMetaspaceSize=192m -XX:ActiveProcessorCount=2"}
+            proc=await asyncio.create_subprocess_exec(*self._worker_command(source,target,output_format),
+                stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL,
+                env=env,**({"start_new_session":True} if os.name=="posix" else {}))
             try:
-                title = os.path.basename(source).rsplit(".", 1)[0]
-            except ValueError:
-                title = None
+                await asyncio.wait_for(proc.wait(),timeout=settings.PDF_EXTRACTION_TIMEOUT_SECONDS)
+            except (asyncio.TimeoutError,asyncio.CancelledError) as exc:
+                if proc.returncode is None:
+                    try:
+                        if os.name=="posix":
+                            os.killpg(proc.pid,signal.SIGKILL)
+                        else:
+                            proc.kill()
+                    except ProcessLookupError:
+                        pass
+                    await proc.wait()
+                if isinstance(exc,asyncio.CancelledError):
+                    raise
+                raise ServiceError("EXTRACTION_TIMEOUT","The document took too long to process.",504) from exc
+            if proc.returncode!=0 or not target.is_file() or target.stat().st_size>16*1024*1024:
+                raise ServiceError("EXTRACTION_FAILED","The extraction worker failed or exceeded its output limit.",502)
+            result=json.loads(target.read_text(encoding="utf-8"))
+            if "error" in result:
+                err=result["error"]
+                raise ServiceError(err["code"],err["message"],err["status"])
+            return result["result"]
 
-        result["title"] = title
-        result["source"] = source
+    async def _run_extract(self, data: bytes, output_format: str, source: Optional[str]) -> dict:
+        if self._gate.locked():
+            raise ServiceError("PROCESSOR_BUSY","Another document is being processed. Retry later.",429)
+        async with self._gate:
+            result=await self._execute_worker(data,output_format)
+        result["title"]=os.path.basename(source).rsplit(".",1)[0] if source else None
+        result["source"]=source
         return result
 
 
 pdf_service = OpenDataLoaderService()
 
+
+
+def _worker_main():
+    if len(sys.argv)!=5 or sys.argv[1]!="--worker":
+        return 2
+    if sys.platform.startswith("linux"):
+        import resource
+        resource.setrlimit(resource.RLIMIT_CPU,(120,120))
+        resource.setrlimit(resource.RLIMIT_FSIZE,(16*1024*1024,16*1024*1024))
+    source,target=Path(sys.argv[2]),Path(sys.argv[3])
+    try:
+        if source.stat().st_size>settings.PDF_MAX_BYTES:
+            raise ServiceError("PDF_TOO_LARGE","PDF exceeds the file limit.",413)
+        result=pdf_service._extract_content(source.read_bytes(),sys.argv[4])
+        payload={"result":result}
+    except ServiceError as error:
+        payload={"error":{"code":error.code,"message":error.message,"status":error.status_code}}
+    except Exception:
+        payload={"error":{"code":"EXTRACTION_FAILED","message":"Document extraction failed.","status":502}}
+    target.write_text(json.dumps(payload,ensure_ascii=False),encoding="utf-8")
+    return 0
+
+if __name__=="__main__":
+    raise SystemExit(_worker_main())

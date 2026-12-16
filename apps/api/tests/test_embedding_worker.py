@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 from unittest.mock import patch
-from services.ai.embeddings.worker import run_worker,worker_enabled,poll_seconds
+from services.ingestion.embedding_worker import run_worker,worker_enabled,poll_seconds
 
 class WorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_failure_recovers_and_worker_stops(self):
