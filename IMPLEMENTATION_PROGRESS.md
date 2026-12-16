@@ -67,3 +67,6 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## Master plan — fix CI import and bound existing Java worker
 - Actual CI run 49835725453 failed on test_embedding_worker import (ModuleNotFoundError: dotenv). Moved dependency-light worker to services/ingestion to avoid eager provider imports; same runtime behavior, no disabled tests. Existing processor now uses a separate killable process with one concurrent extraction, Linux process-group cancellation, bounded Java heap and output size. Validates PDF structure before Java; added timeout test and real two-page Java extraction fixture, pinned ODL 2.6.0 and wired JDK/real test into existing CI. Native fixture and hybrid OCR execution remain pending; no paid services or production settings changed.
+
+## Migration syntax correction
+- Corrected two malformed SHA-256 CHECK constraints in the still-unapplied provenance migration. Reviewed literal SQL; live database unchanged. Isolated database execution remains required before release.
