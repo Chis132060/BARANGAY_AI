@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { createKnowledgeWord } from "./word-export";
-import { createOriginalPdfUpload, finalizeOriginalPdfUpload, listKnowledgeDocuments, viewKnowledgeDocument, openKnowledgeDocument, saveKnowledgeDraft, setKnowledgeDocumentStatus, retryKnowledgeIndex } from "./actions";
+import { createOriginalFileUpload, finalizeOriginalFileUpload, listKnowledgeDocuments, viewKnowledgeDocument, openKnowledgeDocument, saveKnowledgeDraft, setKnowledgeDocumentStatus, retryKnowledgeIndex } from "./actions";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -104,7 +104,7 @@ export default function KnowledgePage() {
   const [sourceType, setSourceType] = useState<"txt" | "md" | "manual" | "pdf" | "docx">("txt");
   const [textContent, setTextContent] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
-  const [originalPdf, setOriginalPdf] = useState<File | null>(null);
+  const [originalFile, setOriginalFile] = useState<File | null>(null);
 
   // ── Data loading ─────────────────────────────────────────────────────────
 
@@ -164,7 +164,7 @@ export default function KnowledgePage() {
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setOriginalPdf(null);
+    setOriginalFile(null);
     setFileReading(true);
     setUploadError("");
     try {
@@ -203,7 +203,7 @@ export default function KnowledgePage() {
       if (!text.trim()) throw new Error("No readable text found. Scanned PDFs need OCR before upload.");
       if (text.length > 150000) throw new Error("Document text exceeds 150,000 characters; split into smaller documents.");
       setTextContent(text);
-      setOriginalPdf(ext === "pdf" ? file : null);
+      setOriginalFile(file);
       if (!title) setTitle(file.name.replace(/\.[^.]+$/, ""));
       setSourceType(ext as "txt" | "md" | "pdf" | "docx");
     } catch (error) {
@@ -213,7 +213,7 @@ export default function KnowledgePage() {
   };
 
   const clearForm = () => {
-    setOriginalPdf(null);
+    setOriginalFile(null);
     setTitle(""); setDescription(""); setSourceReference(""); setTextContent(""); setSourceType("txt"); setAudience("public");
     setRevisionOf(undefined); setAutoPublishReviewed(false);
     setAuditDraft(false); setAuditDraftVerified(false);
@@ -248,7 +248,8 @@ export default function KnowledgePage() {
       setSourceReference(doc.source_reference || "");
       setAudience(doc.audience as "public" | "staff" | "admin");
       const type = doc.source_type;
-      setSourceType(["txt", "md", "pdf", "docx", "manual"].includes(type) ? type as typeof sourceType : "manual");
+      setSourceType("manual");
+      setOriginalFile(null);
       setTextContent(doc.text);
       if (fileRef.current) fileRef.current.value = "";
       setViewing(null);
@@ -305,14 +306,13 @@ export default function KnowledgePage() {
     }
     setUploading(true);
     try {
-      const input = { title, audience, sourceType, text: textContent, revisionOf, description, sourceReference, autoPublishReviewed: !auditDraft && autoPublishReviewed };
+      const input = { title, audience, sourceType: originalFile ? sourceType : "manual" as const, text: textContent, revisionOf, description, sourceReference, autoPublishReviewed: !auditDraft && autoPublishReviewed };
       let result: Awaited<ReturnType<typeof saveKnowledgeDraft>>;
-      if (sourceType === "pdf" && !revisionOf) {
-        if (!originalPdf) throw new Error("Select the original PDF file before uploading.");
-        const draft = await createOriginalPdfUpload(input);
-        const {error} = await supabase.storage.from("knowledge-originals").uploadToSignedUrl(draft.path,draft.token,originalPdf,{contentType:"application/pdf"});
-        if(error) throw new Error("Original PDF upload failed. Draft remains unpublished.");
-        result = await finalizeOriginalPdfUpload(draft.id,textContent,input.autoPublishReviewed);
+      if (originalFile) {
+        const draft = await createOriginalFileUpload(input,originalFile.name);
+        const {error} = await supabase.storage.from("knowledge-originals").uploadToSignedUrl(draft.path,draft.token,originalFile,{contentType:draft.mime});
+        if(error) throw new Error("Original file upload failed. Draft remains unpublished.");
+        result = await finalizeOriginalFileUpload(draft.id,textContent,originalFile.name,input.autoPublishReviewed);
       } else {
         result = await saveKnowledgeDraft(input);
       }
@@ -752,7 +752,7 @@ export default function KnowledgePage() {
               </article>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-2">
-               {viewing.source_type === "pdf" && <><a target="_blank" rel="noopener noreferrer" href={"/api/documents/knowledge-original?id="+encodeURIComponent(viewing.id)} className="rounded-lg border border-blue-200 px-4 py-2 text-sm text-blue-700">Open original PDF / Print</a><a href={"/api/documents/knowledge-original?id="+encodeURIComponent(viewing.id)+"&download=1"} className="rounded-lg border border-blue-200 px-4 py-2 text-sm text-blue-700">Download original PDF</a></>}
+               {["pdf","docx","txt","md"].includes(viewing.source_type) && <>{viewing.source_type !== "docx" && <a target="_blank" rel="noopener noreferrer" href={"/api/documents/knowledge-original?id="+encodeURIComponent(viewing.id)} className="rounded-lg border border-blue-200 px-4 py-2 text-sm text-blue-700">Open original / Print</a>}<a href={"/api/documents/knowledge-original?id="+encodeURIComponent(viewing.id)+"&download=1"} className="rounded-lg border border-blue-200 px-4 py-2 text-sm text-blue-700">Download original file</a></>}
                <button type="button" onClick={printDocument} disabled={!viewing.text} className="rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50">Print extracted text</button>
                <button type="button" onClick={downloadWord} disabled={exporting || !viewing.text} className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50"><Download className="h-4 w-4"/>{exporting?"Preparing…":"Download editable Word (.docx)"}</button>
                <button type="button" onClick={() => openDocument(viewing.id, true)} disabled={!migrationReady || openingDoc !== null} className="rounded-lg bg-blue-600 px-4 py-2 text-white text-sm disabled:opacity-50">Edit as Draft Revision</button>

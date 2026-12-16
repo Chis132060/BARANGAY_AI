@@ -32,3 +32,7 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 ## Existing knowledge inventory and PDF publication workflow
 - Production read-only audit: 31 documents (all active), 38 chunks, 29 file URLs, zero saved extracted_text and source_reference, nine legacy vector chunks, zero chunks with explicit active publication_status. Modern vector readiness and original official content need separate checks. No source authenticity or full-text verification claimed. No data changed.
 - PDF upload now routes eligible approving-administrator attestations through existing source review and transactional indexing gates, including retry metadata. Added regression guard; UI derives known indexed, unknown index, review and failed counts from loaded records. Full-file storage for DOCX/TXT/MD still pending. 0/100 additional verified imports.
+
+## Original file formats beyond PDF
+- Added original DOCX/TXT/Markdown byte storage through the same private bucket, filename/MIME metadata, source type validation, checksum verification, and download handling. Manual entries and text-only revisions identified as manual. TXT/Markdown text checked against original bytes. DOCX central-directory structural checks reject unsafe entries and excessive declared expansion; not malware scanning. PDF/DOCX extraction remains browser-side; OCR and independent full-content matching pending.
+- Added runtime fixtures and additive migration; not applied to production. New CI verification pending. No additional document imports.

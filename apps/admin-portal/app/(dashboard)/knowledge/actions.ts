@@ -3,7 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkUserPermission } from "../administration/rbac-actions";
-import { inspectOriginalPdf } from "@/lib/knowledge-original-pdf.mjs";
+import { checkOriginalName, inspectOriginalFile, isOriginalType, originalMime } from "@/lib/knowledge-original-file.mjs";
 
 type Audience = "public" | "staff" | "admin";
 type SourceType = "txt" | "md" | "manual" | "pdf" | "docx";
@@ -285,80 +285,84 @@ async function tryReviewedUploadPublication(access: Awaited<ReturnType<typeof au
   return publishError.message.includes("Indexing is incomplete")?"pending_index":"review_required";
 }
 
-export async function createOriginalPdfUpload(input: DraftInput) {
+export async function createOriginalFileUpload(input: DraftInput, filename:string) {
   const access = await authorize("canCreate");
   await requireKnowledgeMigration(access);
-  if (!input || input.sourceType !== "pdf" || !["public","staff","admin"].includes(input.audience) ||
+  if (!input || !isOriginalType(input.sourceType) || !["public","staff","admin"].includes(input.audience) ||
       typeof input.title !== "string" || !input.title.trim() || input.title.length > 180 ||
       typeof input.text !== "string" || !input.text.trim() || input.text.length > 150000 ||
-      input.audience === "admin" && !access.canReadAdmin || input.revisionOf) {
-    throw new Error("Invalid original PDF draft.");
-  }
+      input.audience === "admin" && !access.canReadAdmin) throw new Error("Invalid original file draft.");
+  checkOriginalName(input.sourceType,filename);
+  if(input.revisionOf) { await authorize("canEdit"); await readDoc(access,input.revisionOf); }
   const {data:doc,error} = await access.admin.from("knowledge_docs").insert({
-    title:input.title.trim(),source_type:"pdf",audience:input.audience,status:"draft",
+    title:input.title.trim(),source_type:input.sourceType,audience:input.audience,status:"draft",
     uploaded_by:access.user.id,description:input.description?.trim().slice(0,2000)||null,
-    source_reference:input.sourceReference?.trim().slice(0,1000)||null
+    source_reference:input.sourceReference?.trim().slice(0,1000)||null,revision_of:input.revisionOf||null
   }).select("id").single();
-  if(error || !doc) throw new Error("Could not create PDF draft.");
-  const {data,error:storageError}=await access.admin.storage.from("knowledge-originals").createSignedUploadUrl(doc.id+"/original.pdf",{upsert:false});
-  if(storageError || !data) throw new Error("Original PDF storage is unavailable. Draft remains unpublished.");
-  return {id:doc.id,path:data.path,token:data.token};
+  if(error || !doc) throw new Error("Could not create document draft.");
+  const {data,error:storageError}=await access.admin.storage.from("knowledge-originals").createSignedUploadUrl(doc.id+"/original."+input.sourceType,{upsert:false});
+  if(storageError || !data) throw new Error("Original file storage is unavailable. Draft remains unpublished.");
+  return {id:doc.id,path:data.path,token:data.token,mime:originalMime(input.sourceType)};
 }
 
-export async function finalizeOriginalPdfUpload(id:string,text:string,autoPublishReviewed=false) {
+export async function finalizeOriginalFileUpload(id:string,text:string,filename:string,autoPublishReviewed=false) {
   const access=await authorize("canCreate");
   const doc=await readDoc(access,id);
   const {data:owner,error:ownerError}=await access.admin.from("knowledge_docs").select("uploaded_by").eq("id",id).single();
-  if(ownerError || owner?.uploaded_by!==access.user.id || doc.status!=="draft" || doc.source_type!=="pdf")
-    throw new Error("PDF draft not permitted.");
+  if(ownerError || owner?.uploaded_by!==access.user.id || doc.status!=="draft" || !isOriginalType(doc.source_type))
+    throw new Error("Original file draft not permitted.");
+  checkOriginalName(doc.source_type,filename);
   if(typeof text!=="string" || !text.trim() || text.length>150000) throw new Error("Invalid extracted text.");
-  const {data:file,error}=await access.admin.storage.from("knowledge-originals").download(id+"/original.pdf");
-  if(error || !file) throw new Error("Original PDF upload is missing.");
+  const {data:file,error}=await access.admin.storage.from("knowledge-originals").download(id+"/original."+doc.source_type);
+  if(error || !file) throw new Error("Original file upload is missing.");
   const bytes=new Uint8Array(await file.arrayBuffer());
-  const {sha256:digest,size}=inspectOriginalPdf(bytes);
-  const stored=await access.admin.from("knowledge_original_files").select("sha256,size_bytes").eq("doc_id",id).maybeSingle();
-  if(stored.error) throw new Error("Original PDF metadata storage is unavailable.");
+  const {sha256:digest,size,mime,text:decoded}=inspectOriginalFile(doc.source_type,bytes);
+  if(decoded!==null && decoded.trim()!==text.trim()) throw new Error("Submitted text differs from the original file.");
+  const stored=await access.admin.from("knowledge_original_files").select("sha256,size_bytes,original_filename,mime_type").eq("doc_id",id).maybeSingle();
+  if(stored.error) throw new Error("Original file metadata storage is unavailable.");
   if(stored.data) {
-    if(stored.data.sha256!==digest || stored.data.size_bytes!==size) throw new Error("Original PDF integrity mismatch.");
+    if(stored.data.sha256!==digest || stored.data.size_bytes!==size || stored.data.mime_type!==mime || stored.data.original_filename!==filename)
+      throw new Error("Original file integrity mismatch.");
   } else {
-    const recorded=await access.admin.from("knowledge_original_files").insert({doc_id:id,sha256:digest,size_bytes:size});
-    if(recorded.error) throw new Error("Could not record original PDF integrity; draft remains unpublished.");
+    const recorded=await access.admin.from("knowledge_original_files").insert({doc_id:id,sha256:digest,size_bytes:size,original_filename:filename,mime_type:mime});
+    if(recorded.error) throw new Error("Could not record original file integrity; draft remains unpublished.");
   }
   const base=(process.env.API_BASE_URL||process.env.NEXT_PUBLIC_API_BASE_URL||"").replace(/\/+$/,"");
   if(!base || (process.env.NODE_ENV==="production" && !base.startsWith("https://"))) throw new Error("Indexing service is not configured.");
   const {data:{session}}=await access.session.auth.getSession();
   if(!session?.access_token) throw new Error("Sign in again.");
   const response=await fetch(base+"/api/v1/ingest",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session.access_token},
-    body:JSON.stringify({doc_id:id,text:text.trim(),metadata:{title:doc.title,source_type:"pdf",audience:doc.audience,original_sha256:digest}}),
+    body:JSON.stringify({doc_id:id,text:text.trim(),metadata:{title:doc.title,source_type:doc.source_type,audience:doc.audience,original_sha256:digest}}),
     signal:AbortSignal.timeout(45000),cache:"no-store"});
-  if(!response.ok) throw new Error("Indexing failed. Original PDF remains in the unpublished draft.");
+  if(!response.ok) throw new Error("Indexing failed. Original file remains in the unpublished draft.");
   const result=await response.json();
   if(!Number.isInteger(result.chunks_created)||result.chunks_created<1) throw new Error("No indexed text returned.");
   let publication:"active"|"pending_index"|"review_required"="review_required";
-  // File integrity alone is not evidence of legal authenticity. Use the same
-  // authorized source-review and database index gates as text uploads.
+  // File integrity alone is not evidence of legal authenticity.
   const approval=await prepareUploadPublication(access,{
-    title:doc.title,text,audience:doc.audience,sourceType:"pdf",
+    title:doc.title,text,audience:doc.audience,sourceType:doc.source_type as SourceType,
     revisionOf:doc.revision_of||undefined,autoPublishReviewed:autoPublishReviewed===true,
   },doc.title,text,doc.source_reference||"");
   if(approval) {
     try {if(await rememberUploadPublication(access,id,approval)) publication=await tryReviewedUploadPublication(access,id);}
-    catch {console.warn("Original PDF retained for review.");}
+    catch {console.warn("Original upload retained for review.");}
   }
   return {id,chunksCreated:result.chunks_created as number,publication};
 }
 
-export async function readOriginalKnowledgePdf(id: string) {
+export async function readOriginalKnowledgeFile(id: string) {
   const access = await authorize("canView");
-  await readDoc(access, id, true);
-  const {data,error} = await access.admin.storage.from("knowledge-originals").download(id + "/original.pdf");
-  if (error || !data) return null;
-  const bytes = new Uint8Array(await data.arrayBuffer());
-  const actual=inspectOriginalPdf(bytes);
-  const {data:expected,error:metadataError}=await access.admin.from("knowledge_original_files").select("sha256,size_bytes").eq("doc_id",id).maybeSingle();
-  if(metadataError || !expected || expected.sha256!==actual.sha256 || expected.size_bytes!==actual.size)
-    throw new Error("Stored original PDF failed integrity verification.");
-  return {file:data,sha256:actual.sha256};
+  const doc=await readDoc(access,id,true);
+  if(!isOriginalType(doc.source_type)) return null;
+  const {data:expected,error:metadataError}=await access.admin.from("knowledge_original_files").select("sha256,size_bytes,original_filename,mime_type").eq("doc_id",id).maybeSingle();
+  if(metadataError || !expected) return null;
+  const {data,error}=await access.admin.storage.from("knowledge-originals").download(id+"/original."+doc.source_type);
+  if(error||!data) return null;
+  const bytes=new Uint8Array(await data.arrayBuffer());
+  const actual=inspectOriginalFile(doc.source_type,bytes);
+  if(expected.sha256!==actual.sha256 || expected.size_bytes!==actual.size || expected.mime_type!==actual.mime)
+    throw new Error("Stored original file failed integrity verification.");
+  return {file:data,sha256:actual.sha256,mime:actual.mime,filename:checkOriginalName(doc.source_type,expected.original_filename)};
 }
 
 export async function saveKnowledgeDraft(input: DraftInput) {
