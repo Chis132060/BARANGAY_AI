@@ -79,6 +79,7 @@ export default function KnowledgePage() {
   const [title, setTitle] = useState("");
   const [description,setDescription] = useState("");
   const [sourceReference,setSourceReference] = useState("");
+  const [autoPublishReviewed,setAutoPublishReviewed] = useState(false);
   const [audience, setAudience] = useState<"public" | "staff" | "admin">("public");
   const [sourceType, setSourceType] = useState<"txt" | "md" | "manual" | "pdf" | "docx">("txt");
   const [textContent, setTextContent] = useState("");
@@ -190,7 +191,7 @@ export default function KnowledgePage() {
 
   const clearForm = () => {
     setTitle(""); setDescription(""); setSourceReference(""); setTextContent(""); setSourceType("txt"); setAudience("public");
-    setRevisionOf(undefined);
+    setRevisionOf(undefined); setAutoPublishReviewed(false);
     setAuditDraft(false); setAuditDraftVerified(false);
     if (fileRef.current) fileRef.current.value = "";
   };
@@ -278,8 +279,10 @@ export default function KnowledgePage() {
     }
     setUploading(true);
     try {
-      const result = await saveKnowledgeDraft({ title, audience, sourceType, text: textContent, revisionOf, description, sourceReference });
-      setUploadSuccess(`Saved as Draft — ${result.chunksCreated} text chunks stored. Check the actual indexing progress and review the source before activation.` +
+      const result = await saveKnowledgeDraft({ title, audience, sourceType, text: textContent, revisionOf, description, sourceReference, autoPublishReviewed: !auditDraft && autoPublishReviewed });
+      setUploadSuccess(result.publication==="active" ? "Verified upload activated — available to Ate Sora's resident knowledge search." :
+        result.publication==="pending_index" ? "Source review saved. Indexing is incomplete; re-indexing will retry automatic activation." :
+        `Stored — ${result.chunksCreated} text chunks. Approval or source review is still required.` +
         (revisionOf ? " The original remains unchanged until the indexed revision is approved." : ""));
       clearForm();
     } catch (error) {
@@ -309,8 +312,8 @@ export default function KnowledgePage() {
     if (!migrationReady) return;
     setStatusBusy(id); setUploadError(""); setUploadSuccess("");
     try {
-      await retryKnowledgeIndex(id);
-      setUploadSuccess("Indexing batch attempted. Check the updated progress; retry if work remains.");
+      const result=await retryKnowledgeIndex(id);
+      setUploadSuccess(result.publication==="active"?"Document active. Check the actual index status.":"Indexing batch attempted. Check the updated progress; retry if work remains.");
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : "Indexing retry failed.");
     } finally { setStatusBusy(null); void loadDocs(); }
@@ -463,8 +466,12 @@ export default function KnowledgePage() {
                 </div>
 
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
-                  Knowledge documents start as Draft, not automatically public. For signed PDF ordinances use Documents → Policies, attach the primary source and verify whether it is a Tandang Sora barangay ordinance or a Butuan City-wide rule.
+                  Public uploads matching a published verified source can activate automatically after indexing. For a new source, an authorized approver can confirm the source in this same upload. Private documents, revisions, and incomplete indexes remain protected. Signed ordinances still require the official policy registry and correct jurisdiction.
                 </div>
+                {!revisionOf && !auditDraft && audience==="public" && <label className="flex items-start gap-2 rounded-lg border border-gray-200 p-3 text-xs text-gray-700">
+                  <input type="checkbox" checked={autoPublishReviewed} onChange={e=>setAutoPublishReviewed(e.target.checked)} className="mt-0.5"/>
+                  I verified the official source, jurisdiction, accuracy and public-release permission; no private resident information is included. Activate after successful indexing (requires approval permission).
+                </label>}
                 <div>
                   <label className="text-xs font-semibold text-gray-600 mb-1 block">Upload File (.pdf / .docx / .txt / .md)</label>
                   <input
@@ -512,7 +519,7 @@ export default function KnowledgePage() {
                   {uploading ? (
                     <><RefreshCw className="h-4 w-4 animate-spin" /> Indexing draft…</>
                   ) : (
-                    <><Upload className="h-4 w-4" /> {revisionOf ? "Save Draft Revision" : "Upload & Index"}</>
+                    <><Upload className="h-4 w-4" /> {revisionOf ? "Save Draft Revision" : "Upload, Verify & Index"}</>
                   )}
                 </button>
               </form>

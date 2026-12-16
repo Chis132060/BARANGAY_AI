@@ -134,7 +134,7 @@ class BoundedOrchestrator:
         intent = normalized_data.get("intent", "GENERAL")
         
         # 3. Answerability: NEEDS_CLARIFICATION
-        if intent == "AMBIGUOUS":
+        if intent == "AMBIGUOUS" and len(query.strip().split())<=1:
             msg = "I'm sorry, could you please clarify what you would like to know?"
             if selected_language == "tgl": msg = "Paki-linaw po kung ano ang nais ninyong malaman."
             elif selected_language == "ceb": msg = "Pasayloa ko, unsa imong gusto mahibal-an?"
@@ -190,9 +190,9 @@ class BoundedOrchestrator:
         # instead of returning a vague grounding failure.
         if not valid_chunks and not tool_results and intent == "GENERAL":
             scope_messages = {
-                "tgl": "Ano ang kailangan mo? Maaari kitang tulungan sa lahat ng opisyal na serbisyo at dokumento ng barangay (Clearances, Certificates, Barangay ID, atbp.), oras ng opisina, ordinansa, at announcements.",
-                "ceb": "Unsa imong kinahanglan? Makatabang ko sa tanang opisyal nga serbisyo ug dokumento sa barangay (Clearances, Certificates, Barangay ID, ug uban pa), oras sa opisina, ordinansa, ug announcements.",
-                "en": "What do you need? I can help with all official barangay services and documents (Clearances, Certificates, Barangay ID, etc.), office hours, ordinances, and announcements.",
+                "tgl": "Wala akong nakitang sapat na verified knowledge para sa partikular na tanong mo. Maaari mong ibigay ang dokumento, paksa, o opisyal na reference na gusto mong malaman.",
+                "ceb": "Wala koy nakitang igo nga verified knowledge para sa imong pangutana. Mahimo nimong isulti ang titulo sa dokumento, paksa, o opisyal nga reference.",
+                "en": "I could not find sufficient verified knowledge for this specific question. You can provide the document title, topic, or official reference.",
             }
             return self._build_response(scope_messages.get(selected_language, scope_messages["en"]), [], False, "OUT_OF_SCOPE", 1.0)
         
@@ -299,7 +299,7 @@ class BoundedOrchestrator:
             "citations": citations,
             "chunk_ids": retrieved_chunk_ids or [],
             "context_used": grounded,
-            "flagged": status == "BLOCKED",
+            "flagged": status in {"BLOCKED", "NOT_ANSWERABLE", "OUT_OF_SCOPE", "VERIFY_LOCALLY"},
             "latency_ms": 0,
             "grounded": grounded,
             "validation_status": status,

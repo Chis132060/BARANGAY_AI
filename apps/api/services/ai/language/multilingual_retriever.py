@@ -16,7 +16,7 @@ class MultilingualRetriever:
         # Since the vector space is defined in the orchestrator/embeddings config,
         # we rely on the multilingual capability of the embedding model itself for semantic hits,
         # and our terminology expansion for exact keyword hits.
-        results = await hybrid_retriever.retrieve(expanded_query, top_k=top_k)
+        results = await hybrid_retriever.retrieve(original_query, top_k=top_k, expanded_query=expanded_query)
         
         return results
 

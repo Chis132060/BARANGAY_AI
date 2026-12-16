@@ -76,12 +76,14 @@ def expand_query_terms(query: str) -> str:
     """
     words = query.lower().split()
     expanded_set: Set[str] = set(words)
+    additions: List[str] = []
     
     # Very naive expansion: if any known variant is in the query, add the official term.
     # A real production system might use NLP tokenization.
     for official, variants in BARANGAY_TERMINOLOGY.items():
         for variant in variants:
             if variant in query.lower():
-                expanded_set.add(official)
-                
-    return " ".join(expanded_set)
+                if official not in expanded_set:
+                    additions.append(official)
+                    expanded_set.add(official)
+    return " ".join([query, *additions]).strip()

@@ -7,7 +7,7 @@ import { checkUserPermission } from "../administration/rbac-actions";
 type Audience = "public" | "staff" | "admin";
 type SourceType = "txt" | "md" | "manual" | "pdf" | "docx";
 type Action = "canView" | "canCreate" | "canEdit" | "canApprove";
-type DraftInput = { title: string; audience: Audience; sourceType: SourceType; text: string; description?: string; sourceReference?: string; revisionOf?: string };
+type DraftInput = { title: string; audience: Audience; sourceType: SourceType; text: string; description?: string; sourceReference?: string; revisionOf?: string; autoPublishReviewed?: boolean };
 
 async function authorizeActor(action: Action) {
   const session = createClient();
@@ -223,6 +223,63 @@ export async function openKnowledgeDocument(id: string) {
   }
 }
 
+// A verified upload is a single action for an authorized approver. Exact matches
+// to the published catalog do not require a second source review. A new source
+// requires the approver's explicit public-release attestation during upload.
+async function prepareUploadPublication(access: Awaited<ReturnType<typeof authorize>>, input: DraftInput, title: string, text: string, sourceReference: string) {
+  if (input.audience !== "public" || input.revisionOf || !sourceReference) return null;
+  if (!(await checkUserPermission(access.user.id, "documents", "canApprove"))) return null;
+  const {data: matches,error} = await access.admin.from("verified_legal_sources")
+    .select("id,title,summary,source_url,status,verified_at").eq("title",title)
+    .eq("source_url",sourceReference).eq("status","Published").not("verified_at","is",null).limit(2);
+  const norm = (v:string) => v.trim().replace(/\s+/g," ");
+  const source = !error && matches?.length===1 && typeof matches[0].summary==="string" &&
+    norm(matches[0].summary)===norm(text) && /^https:\/\/[^/:?#]+\.gov\.ph(?:\/|$)/i.test(sourceReference) ? matches[0] : null;
+  if (!source && input.autoPublishReviewed !== true) return null;
+  return { mode: source ? "catalog_match" : "authorized_upload_review", reviewer:access.user.id, source:sourceReference };
+}
+
+// Persist the request on server-managed, immutable draft chunks. Re-indexing
+// cannot approve a document unless every stored chunk has the same request.
+async function rememberUploadPublication(access: Awaited<ReturnType<typeof authorize>>, id:string, approval:{mode:string;reviewer:string;source:string}) {
+  const doc=await readDoc(access,id);
+  if(doc.status!=="draft" || doc.audience!=="public" || doc.revision_of || doc.source_reference!==approval.source) return false;
+  const {data:chunks,error}=await access.admin.from("knowledge_chunks").select("id,metadata,publication_status").eq("doc_id",id);
+  if(error || !chunks?.length || chunks.some(c=>c.publication_status!=="draft")) return false;
+  for(const chunk of chunks) {
+    const {error:updateError}=await access.admin.from("knowledge_chunks").update({
+      metadata:{...(chunk.metadata??{}),title:doc.title,source_url:approval.source,auto_publish_review:approval}
+    }).eq("id",chunk.id).eq("doc_id",id).eq("publication_status","draft");
+    if(updateError) return false;
+  }
+  return true;
+}
+async function tryReviewedUploadPublication(access: Awaited<ReturnType<typeof authorize>>, id:string):Promise<"active"|"pending_index"|"review_required"> {
+  const doc=await readDoc(access,id);
+  if(doc.status==="active") return "active";
+  if(doc.status!=="draft" || doc.audience!=="public" || doc.revision_of || !doc.source_reference ||
+    !(await checkUserPermission(access.user.id,"documents","canApprove"))) return "review_required";
+  const {data:chunks,error}=await access.admin.from("knowledge_chunks").select("metadata,publication_status").eq("doc_id",id);
+  if(error || !chunks?.length) return "review_required";
+  const approval=chunks[0].metadata?.auto_publish_review;
+  if(!approval || !["catalog_match","authorized_upload_review"].includes(approval.mode) ||
+     typeof approval.reviewer!=="string" || approval.source!==doc.source_reference ||
+     chunks.some(c=>c.publication_status!=="draft" || JSON.stringify(c.metadata?.auto_publish_review)!==JSON.stringify(approval))) return "review_required";
+  // Check that the original reviewing actor still has approval permission.
+  if(!(await checkUserPermission(approval.reviewer,"documents","canApprove"))) return "review_required";
+  if(approval.mode==="catalog_match") {
+    const {data:rows,error:sourceError}=await access.admin.from("verified_legal_sources")
+      .select("summary").eq("title",doc.title).eq("source_url",doc.source_reference).eq("status","Published").not("verified_at","is",null).limit(2);
+    const norm=(s:string)=>s.trim().replace(/\s+/g," ");
+    if(sourceError || rows?.length!==1 || typeof rows[0].summary!=="string" || !doc.extracted_text || norm(rows[0].summary)!==norm(doc.extracted_text)) return "review_required";
+  }
+  // The DB transaction verifies actual compatible embeddings and keyword
+  // indexing. Never fake indexing or skip the existing publication gate.
+  const {error:publishError}=await access.admin.rpc("set_knowledge_publication",{p_doc_id:id,p_status:"active"});
+  if(!publishError) return "active";
+  return publishError.message.includes("Indexing is incomplete")?"pending_index":"review_required";
+}
+
 export async function saveKnowledgeDraft(input: DraftInput) {
   const access = await authorize("canCreate");
   await requireKnowledgeMigration(access);
@@ -244,6 +301,7 @@ export async function saveKnowledgeDraft(input: DraftInput) {
     await authorize("canEdit");
     await readDoc(access, input.revisionOf);
   }
+  const uploadApproval=await prepareUploadPublication(access,input,title,text,sourceReference);
   const base = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "");
   if (!base || (process.env.NODE_ENV === "production" && !base.startsWith("https://"))) {
     throw new Error("Knowledge indexing service is not configured.");
@@ -272,7 +330,12 @@ export async function saveKnowledgeDraft(input: DraftInput) {
     if (!Number.isInteger(result.chunks_created) || result.chunks_created < 1) {
       throw new Error("No indexed text was returned.");
     }
-    return { id: doc.id, chunksCreated: result.chunks_created as number };
+    let publication: "active"|"pending_index"|"review_required" = "review_required";
+    if(uploadApproval) {
+      try { if(await rememberUploadPublication(access,doc.id,uploadApproval)) publication=await tryReviewedUploadPublication(access,doc.id); }
+      catch { console.warn("Automatic publication could not be confirmed; review the stored document."); }
+    }
+    return { id: doc.id, chunksCreated: result.chunks_created as number, publication };
   } catch (error) {
     // Keep the new draft private. Never overwrite or archive the previous
     // published revision on a failed ingestion. Do not claim embeddings exist.
@@ -309,5 +372,7 @@ export async function retryKnowledgeIndex(id: string) {
     method:"POST",headers:{Authorization:"Bearer "+session.access_token},signal:AbortSignal.timeout(45000),cache:"no-store",
   });
   if (!response.ok) throw new Error("Indexing retry was not accepted. Check the service or upload the missing text as a new draft.");
-  return {success:true};
+  let publication: "active"|"pending_index"|"review_required"="review_required";
+  try { publication=await tryReviewedUploadPublication(access,id); } catch { console.warn("Retry publication could not be confirmed."); }
+  return {success:true,publication};
 }
