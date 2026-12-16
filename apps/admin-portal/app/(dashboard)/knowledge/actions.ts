@@ -236,19 +236,23 @@ async function prepareUploadPublication(access: Awaited<ReturnType<typeof author
   const source = !error && matches?.length===1 && typeof matches[0].summary==="string" &&
     norm(matches[0].summary)===norm(text) && /^https:\/\/[^/:?#]+\.gov\.ph(?:\/|$)/i.test(sourceReference) ? matches[0] : null;
   if (!source && input.autoPublishReviewed !== true) return null;
-  return { mode: source ? "catalog_match" : "authorized_upload_review", reviewer:access.user.id, source:sourceReference };
+  return { mode: source ? "catalog_match" : "authorized_upload_review", reviewer:access.user.id, source:sourceReference, ...(source ? {sourceId:source.id}: {}) };
 }
 
 // Persist the request on server-managed, immutable draft chunks. Re-indexing
 // cannot approve a document unless every stored chunk has the same request.
-async function rememberUploadPublication(access: Awaited<ReturnType<typeof authorize>>, id:string, approval:{mode:string;reviewer:string;source:string}) {
+async function rememberUploadPublication(access: Awaited<ReturnType<typeof authorize>>, id:string, approval:{mode:string;reviewer:string;source:string;sourceId?:string}) {
   const doc=await readDoc(access,id);
   if(doc.status!=="draft" || doc.audience!=="public" || doc.revision_of || doc.source_reference!==approval.source) return false;
-  const {data:chunks,error}=await access.admin.from("knowledge_chunks").select("id,metadata,publication_status").eq("doc_id",id);
+  const {data:chunks,error}=await access.admin.from("knowledge_chunks").select("id,metadata,publication_status,content").eq("doc_id",id);
   if(error || !chunks?.length || chunks.some(c=>c.publication_status!=="draft")) return false;
+  // The catalog RPCs re-check exact linked summaries at read time, including
+  // source revocation. Do not link a partial chunk to a whole summary.
+  if(approval.mode==="catalog_match" && (!approval.sourceId || chunks.length!==1 ||
+    !doc.extracted_text || chunks[0].content.trim().replace(/\s+/g," ")!==doc.extracted_text.trim().replace(/\s+/g," "))) return false;
   for(const chunk of chunks) {
     const {error:updateError}=await access.admin.from("knowledge_chunks").update({
-      metadata:{...(chunk.metadata??{}),title:doc.title,source_url:approval.source,auto_publish_review:approval}
+      metadata:{...(chunk.metadata??{}),title:doc.title,source_url:approval.source,auto_publish_review:approval,...(approval.mode==="catalog_match"?{verified_legal_source_id:approval.sourceId}:{})}
     }).eq("id",chunk.id).eq("doc_id",id).eq("publication_status","draft");
     if(updateError) return false;
   }
@@ -269,9 +273,9 @@ async function tryReviewedUploadPublication(access: Awaited<ReturnType<typeof au
   if(!(await checkUserPermission(approval.reviewer,"documents","canApprove"))) return "review_required";
   if(approval.mode==="catalog_match") {
     const {data:rows,error:sourceError}=await access.admin.from("verified_legal_sources")
-      .select("summary").eq("title",doc.title).eq("source_url",doc.source_reference).eq("status","Published").not("verified_at","is",null).limit(2);
+      .select("id,summary").eq("title",doc.title).eq("source_url",doc.source_reference).eq("status","Published").not("verified_at","is",null).limit(2);
     const norm=(s:string)=>s.trim().replace(/\s+/g," ");
-    if(sourceError || rows?.length!==1 || typeof rows[0].summary!=="string" || !doc.extracted_text || norm(rows[0].summary)!==norm(doc.extracted_text)) return "review_required";
+    if(sourceError || rows?.length!==1 || rows[0].id!==approval.sourceId || typeof rows[0].summary!=="string" || !doc.extracted_text || norm(rows[0].summary)!==norm(doc.extracted_text)) return "review_required";
   }
   // The DB transaction verifies actual compatible embeddings and keyword
   // indexing. Never fake indexing or skip the existing publication gate.
