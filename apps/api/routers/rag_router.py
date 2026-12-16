@@ -10,7 +10,7 @@ from services.orchestrator import rag_service
 from services.audit_service import audit_service
 from services.ai.usage_tracking import begin_usage_tracking, finish_usage_tracking, format_model_label
 from services.supabase_service import get_supabase_client
-from services.ingestion.original_extractor import canonical_text_for_draft
+from services.ingestion.original_extractor import canonical_result_for_draft
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -92,12 +92,13 @@ async def ingest_document(request: IngestRequest, authorization: Optional[str] =
             require_document_manager(user["id"],"edit")
         import asyncio
         try:
-            canonical = await asyncio.to_thread(canonical_text_for_draft,db,doc,request.text,claimed_hash)
+            extraction = await asyncio.to_thread(canonical_result_for_draft,db,doc,request.text,claimed_hash)
+            canonical=extraction["text"]
         except ValueError as error:
             raise HTTPException(status_code=422,detail="Original file validation or extraction failed; review required.") from error
         if doc.get("extracted_text") is not None and doc["extracted_text"] != canonical:
             raise HTTPException(status_code=409, detail="Create a new revision to edit indexed text.")
-        chunk_count = await rag_service.ingest_document(doc_id=doc_id,text=canonical)
+        chunk_count = await rag_service.ingest_document(doc_id=doc_id,text=canonical,metadata=extraction)
         return {"status":"stored","chunks_created":chunk_count}
     except HTTPException:
         raise

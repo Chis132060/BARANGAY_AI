@@ -296,7 +296,7 @@ export async function createOriginalFileUpload(input: DraftInput, filename:strin
   if(input.sourceType==="html" && !/^https:\/\/(?:[a-z0-9-]+\.)+gov\.ph(?:\/|$)/i.test(input.sourceReference?.trim()||"")) throw new Error("HTML originals require an official HTTPS government source URL.");
   if(input.revisionOf) { await authorize("canEdit"); await readDoc(access,input.revisionOf); }
   const {data:doc,error} = await access.admin.from("knowledge_docs").insert({
-    title:input.title.trim(),source_type:input.sourceType,audience:input.audience,status:"draft",
+    title:input.title.trim(),source_type:input.sourceType,audience:input.audience,status:"draft",original_required:true,
     uploaded_by:access.user.id,description:input.description?.trim().slice(0,2000)||null,
     source_reference:input.sourceReference?.trim().slice(0,1000)||null,revision_of:input.revisionOf||null
   }).select("id").single();

@@ -67,7 +67,7 @@ def validate_pdf_structure(data):
             raise ValueError("PDF page has active actions; review required.")
     return reader
 
-def parse_pdf(data):
+def parse_pdf_pages(data):
     reader=validate_pdf_structure(data)
     pages=[]
     for page in reader.pages:
@@ -77,9 +77,12 @@ def parse_pdf(data):
         pages.append(text)
         if sum(len(p) for p in pages)>MAX_TEXT:
             raise ValueError("Extracted text exceeds ingestion limit.")
-    return clean("\n\n".join(pages))
+    return pages
 
-def parse_advanced_pdf(data):
+def parse_pdf(data):
+    return clean("\n\n".join(parse_pdf_pages(data)))
+
+def parse_advanced_pdf(data, structured_result=False):
     """Optional existing processor, using stored bytes, never arbitrary source URLs."""
     import httpx
     from urllib.parse import urlparse
@@ -98,7 +101,10 @@ def parse_advanced_pdf(data):
     metadata=result.get("metadata",{})
     if result.get("success") is not True or metadata.get("complete") is not True or metadata.get("pages")!=len(reader.pages) or not metadata.get("structured"):
         raise ValueError("Advanced extraction incomplete; review required.")
-    return clean(result["document"]["content"])
+    text=clean(result["document"]["content"])
+    if structured_result:
+        return {"text":text,"engine":"opendataloader","physical_pages":len(reader.pages),"structured":metadata["structured"],"page_coverage":list(range(1,len(reader.pages)+1)),"warnings":["Page coverage is not a guarantee of OCR or content fidelity."]}
+    return text
 
 def parse_html(data):
     """Extract passive text from an official HTML original; no execution or network."""
@@ -147,7 +153,17 @@ def parse_original(kind,data):
         raise ValueError("Binary text content.")
     return clean(text)
 
-def extract_bounded(kind,data):
+def parse_original_result(kind,data):
+    if kind not in TYPES or not data or len(data)>MAX_BYTES:
+        raise ValueError("Unsupported or oversized original.")
+    if kind=="pdf":
+        if os.environ.get("PDF_PROCESSOR_URL"):
+            return parse_advanced_pdf(data,structured_result=True)
+        pages=parse_pdf_pages(data)
+        return {"text":clean("\n\n".join(pages)),"engine":"pypdf","physical_pages":len(pages),"pages":pages,"page_coverage":list(range(1,len(pages)+1)),"warnings":[]}
+    return {"text":parse_original(kind,data),"engine":{"docx":"docx-xml","html":"html-parser","txt":"utf8","md":"utf8"}[kind],"warnings":[]}
+
+def extract_bounded_result(kind,data):
     if kind not in TYPES or not data or len(data)>MAX_BYTES:
         raise ValueError("Unsupported or oversized original.")
     try:
@@ -156,34 +172,45 @@ def extract_bounded(kind,data):
             env={"PATH":os.defpath,"PYTHONIOENCODING":"utf-8",**{name:os.environ[name] for name in ("PDF_PROCESSOR_URL","PDF_INTERNAL_TOKEN") if name in os.environ}},check=False)
         if result.returncode!=0:
             raise ValueError("Original extraction failed or requires OCR/security review.")
-        return clean(result.stdout.decode("utf-8"))
+        output=json.loads(result.stdout.decode("utf-8"))
+        output["text"]=clean(output["text"])
+        return output
     except subprocess.TimeoutExpired as error:
         raise ValueError("Original extraction exceeded time limit.") from error
 
-def canonical_text_for_draft(db,doc,request_text,claimed_hash=None):
+def extract_bounded(kind,data):
+    return extract_bounded_result(kind,data)["text"]
+
+def canonical_result_for_draft(db,doc,request_text,claimed_hash=None):
     """Legacy rows without a stored original retain the old text-draft path."""
     kind=doc.get("source_type")
     if kind not in TYPES:
         if claimed_hash:
             raise ValueError("Original checksum is not applicable to this document type.")
-        return clean(request_text)
+        return {"text":clean(request_text),"engine":"legacy_text"}
     try:
         result=db.table("knowledge_original_files").select("sha256,size_bytes").eq("doc_id",doc["id"]).maybe_single().execute()
     except Exception as error:
         # Allow the previous schema only when no caller claims a stored original.
         if not claimed_hash and getattr(error,"code",None) in {"42P01","PGRST205"}:
-            return clean(request_text)
+            return {"text":clean(request_text),"engine":"legacy_text"}
         raise
     metadata=result.data if result else None
     if not metadata:
         if claimed_hash:
             raise ValueError("Original checksum metadata missing.")
-        return clean(request_text)
+        return {"text":clean(request_text),"engine":"legacy_text"}
     data=db.storage.from_("knowledge-originals").download(doc["id"]+"/original."+kind)
     actual=hashlib.sha256(data).hexdigest()
     if actual!=metadata["sha256"] or len(data)!=metadata["size_bytes"] or (claimed_hash and claimed_hash!=actual):
         raise ValueError("Stored original checksum or size mismatch.")
-    return extract_bounded(kind,data)
+    result=extract_bounded_result(kind,data)
+    result["original_sha256"]=actual
+    result["text_sha256"]=hashlib.sha256(result["text"].encode("utf-8")).hexdigest()
+    return result
+
+def canonical_text_for_draft(db,doc,request_text,claimed_hash=None):
+    return canonical_result_for_draft(db,doc,request_text,claimed_hash)["text"]
 
 def worker():
     try:
@@ -192,8 +219,8 @@ def worker():
             resource.setrlimit(resource.RLIMIT_CPU,(12,12))
             resource.setrlimit(resource.RLIMIT_AS,(256*1024*1024,256*1024*1024))
         data=sys.stdin.buffer.read(MAX_BYTES+1)
-        text=parse_original(sys.argv[1],data)
-        sys.stdout.buffer.write(text.encode("utf-8"))
+        result=parse_original_result(sys.argv[1],data)
+        sys.stdout.buffer.write(json.dumps(result,ensure_ascii=False).encode("utf-8"))
         return 0
     except Exception:
         return 1

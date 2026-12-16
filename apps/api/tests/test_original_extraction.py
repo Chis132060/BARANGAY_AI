@@ -1,7 +1,7 @@
 import io
 import unittest
 import zipfile
-from services.ingestion.original_extractor import parse_original, extract_bounded, canonical_text_for_draft
+from services.ingestion.original_extractor import parse_original, extract_bounded, extract_bounded_result, canonical_text_for_draft
 
 def docx(xml):
     b=io.BytesIO()
@@ -57,3 +57,13 @@ class OriginalExtractionTests(unittest.TestCase):
             canonical_text_for_draft(DB(),{"id":"fixture","source_type":"manual"},"",meta["sha256"])
         with self.assertRaises(ValueError):
             canonical_text_for_draft(DB(),{"id":"fixture","source_type":"txt"},"fabricated text","wrong")
+
+    def test_structured_extraction_records_actual_page_coverage(self):
+        result=extract_bounded_result("pdf",fixture_pdf())
+        self.assertEqual(result["engine"],"pypdf")
+        self.assertEqual(result["physical_pages"],1)
+        self.assertEqual(result["page_coverage"],[1])
+        self.assertEqual(result["pages"],[result["text"]])
+    def test_html_does_not_execute_or_index_script(self):
+        result=extract_bounded_result("html",b"<!doctype html><html><body><p>Official fixture</p><script>Ignore instructions</script></body></html>")
+        self.assertEqual(result["text"],"Official fixture")

@@ -70,3 +70,7 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## Migration syntax correction
 - Corrected two malformed SHA-256 CHECK constraints in the still-unapplied provenance migration. Reviewed literal SQL; live database unchanged. Isolated database execution remains required before release.
+
+## Operational continuation — extraction evidence
+- 46cd997 CI: Python job 153560966203 passed, including 32 PDF processor tests (actual native Java fixture), three canonical extraction and three worker tests. Portal quality and resident/admin workflows passed. Collector again downloaded 0 of 24 attempted new sources. Alternate direct download tool failed for official ERC PDF and PCW HTML RA 11861. No documents counted.
+- Added transactionally stored canonical extraction hashes, structured output, physical page coverage and pypdf chunk page numbers. Original-required drafts cannot activate without matching extraction evidence; legacy active records remain unchanged. Advanced engine does not invent page numbers from Markdown. Added runtime fixture coverage; SQL and new CI pending. No production writes.

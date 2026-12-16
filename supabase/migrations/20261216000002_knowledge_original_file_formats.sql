@@ -35,4 +35,58 @@ create table if not exists public.knowledge_document_provenance(
 alter table public.knowledge_document_provenance enable row level security;
 revoke all on public.knowledge_document_provenance from public,anon,authenticated;
 grant select,insert on public.knowledge_document_provenance to service_role;
+-- Require extraction evidence for new originals without changing legacy rows.
+alter table public.knowledge_docs add column if not exists original_required boolean not null default false;
+create table if not exists public.knowledge_extraction_evidence(
+ doc_id uuid primary key references public.knowledge_docs(id) on delete restrict,
+ original_sha256 text not null check(original_sha256 ~ '^[0-9a-f]{64}$'),
+ text_sha256 text not null check(text_sha256 ~ '^[0-9a-f]{64}$'),
+ engine text not null check(engine in('pypdf','opendataloader','docx-xml','utf8','html-parser')),
+ physical_pages integer check(physical_pages between 1 and 200),
+ structured jsonb,
+ page_coverage jsonb,
+ warnings jsonb not null default '[]'::jsonb,
+ created_at timestamptz not null default now()
+);
+alter table public.knowledge_extraction_evidence enable row level security;
+revoke all on public.knowledge_extraction_evidence from public,anon,authenticated;
+grant select,insert on public.knowledge_extraction_evidence to service_role;
+create or replace function public.store_knowledge_original_draft(p_doc_id uuid,p_text text,p_chunks jsonb,p_pages jsonb,p_evidence jsonb)
+returns integer language plpgsql security invoker set search_path=pg_catalog,public as $$
+declare n integer; d public.knowledge_docs%rowtype; o public.knowledge_original_files%rowtype;
+begin
+ select * into d from public.knowledge_docs where id=p_doc_id for update;
+ if not found or d.status<>'draft' then raise exception 'Only drafts may be extracted'; end if;
+ select * into o from public.knowledge_original_files where doc_id=p_doc_id;
+ if not found or o.sha256 is distinct from p_evidence->>'original_sha256' then raise exception 'Original checksum not verified'; end if;
+ if encode(sha256(convert_to(p_text,'UTF8')),'hex') is distinct from p_evidence->>'text_sha256' then raise exception 'Extracted text checksum mismatch'; end if;
+ if jsonb_typeof(p_pages) is distinct from 'array' or jsonb_array_length(p_pages)<>jsonb_array_length(p_chunks) then raise exception 'Chunk page metadata mismatch'; end if;
+ n:=public.store_knowledge_draft(p_doc_id,p_text,p_chunks);
+ insert into public.knowledge_extraction_evidence(doc_id,original_sha256,text_sha256,engine,physical_pages,structured,page_coverage,warnings)
+ values(p_doc_id,o.sha256,p_evidence->>'text_sha256',p_evidence->>'engine',(p_evidence->>'physical_pages')::integer,p_evidence->'structured',p_evidence->'page_coverage',coalesce(p_evidence->'warnings','[]'::jsonb))
+ on conflict(doc_id) do nothing;
+ if not exists(select 1 from public.knowledge_extraction_evidence e where e.doc_id=p_doc_id and e.original_sha256=o.sha256 and e.text_sha256=p_evidence->>'text_sha256' and e.engine=p_evidence->>'engine') then raise exception 'Conflicting extraction evidence'; end if;
+ update public.knowledge_chunks c set metadata=coalesce(c.metadata,'{}'::jsonb)||jsonb_strip_nulls(jsonb_build_object('source_url',d.source_reference,'page_number',(p_pages->c.chunk_index),'original_sha256',o.sha256))
+ where c.doc_id::text=p_doc_id::text and c.publication_status='draft';
+ return n;
+end;
+$$;
+revoke all on function public.store_knowledge_original_draft(uuid,text,jsonb,jsonb,jsonb) from public,anon,authenticated;
+grant execute on function public.store_knowledge_original_draft(uuid,text,jsonb,jsonb,jsonb) to service_role;
+create or replace function public.require_original_extraction_for_publication()
+returns trigger language plpgsql security invoker set search_path=pg_catalog,public as $$
+begin
+ if new.status='active' and old.status is distinct from 'active' and (new.original_required or exists(select 1 from public.knowledge_original_files where doc_id=new.id)) then
+  if not exists(select 1 from public.knowledge_original_files o join public.knowledge_extraction_evidence e on e.doc_id=o.doc_id
+    where o.doc_id=new.id and e.original_sha256=o.sha256 and e.text_sha256=encode(sha256(convert_to(new.extracted_text,'UTF8')),'hex')) then
+    raise exception 'Original extraction evidence is incomplete';
+  end if;
+ end if;
+ return new;
+end;
+$$;
+revoke all on function public.require_original_extraction_for_publication() from public,anon,authenticated;
+grant execute on function public.require_original_extraction_for_publication() to service_role;
+drop trigger if exists knowledge_original_publication_guard on public.knowledge_docs;
+create trigger knowledge_original_publication_guard before update of status on public.knowledge_docs for each row execute function public.require_original_extraction_for_publication();
 commit;

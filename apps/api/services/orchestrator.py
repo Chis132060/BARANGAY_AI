@@ -93,12 +93,25 @@ class BoundedOrchestrator:
 
     async def ingest_document(self, doc_id: str, text: str, metadata: Optional[dict] = None) -> int:
         """Atomically store the draft and its chunks. Queueing never publishes text."""
-        document_chunks = self._chunk_document(text)
+        evidence=metadata or {}
+        page_numbers=[]
+        if evidence.get("original_sha256") and evidence.get("pages"):
+            document_chunks=[]
+            for number,page in enumerate(evidence["pages"],1):
+                chunks=self._chunk_document(page)
+                document_chunks.extend(chunks)
+                page_numbers.extend([number]*len(chunks))
+        else:
+            document_chunks=self._chunk_document(text)
+            page_numbers=[None]*len(document_chunks)
         if not document_chunks:
             return 0
-        result = self.supabase.rpc("store_knowledge_draft", {
-            "p_doc_id": doc_id, "p_text": text.strip(), "p_chunks": document_chunks,
-        }).execute().data
+        args={"p_doc_id":doc_id,"p_text":text.strip(),"p_chunks":document_chunks}
+        if evidence.get("original_sha256"):
+            args.update(p_pages=page_numbers,p_evidence={k:v for k,v in evidence.items() if k not in {"text","pages"}})
+            result=self.supabase.rpc("store_knowledge_original_draft",args).execute().data
+        else:
+            result=self.supabase.rpc("store_knowledge_draft",args).execute().data
         if not isinstance(result, int) or result != len(document_chunks):
             raise RuntimeError("Draft ingestion did not verify stored chunk count")
         # Indexing is separately retryable. No draft is published by this action.

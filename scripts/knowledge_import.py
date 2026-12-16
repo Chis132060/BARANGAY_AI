@@ -142,7 +142,7 @@ def execute_import(items, confirm_target):
         else:
             description=f'{row["number"]} | {row["category"]} | {row["publication_date"]} | {row["legal_status_review"]}'
             if len(description)>2000: raise ValueError("Review description exceeds database limit")
-            db.table("knowledge_docs").insert({"id":doc_id,"title":row["title"],"source_type":source_type,"audience":"public","status":"draft","uploaded_by":actor,"description":description,"source_reference":row["source_url"],"category":row["category"]}).execute()
+            db.table("knowledge_docs").insert({"id":doc_id,"title":row["title"],"source_type":source_type,"audience":"public","status":"draft","uploaded_by":actor,"description":description,"source_reference":row["source_url"],"category":row["category"],"original_required":True}).execute()
         if row["format"] in {"pdf","html"}:
             bucket=db.storage.from_("knowledge-originals"); path=doc_id+"/original."+source_type
             mime="application/pdf" if source_type=="pdf" else "text/html"
