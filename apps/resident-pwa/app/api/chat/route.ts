@@ -3,7 +3,7 @@ import { getUrgentSafetyReply } from "@/lib/ai/urgent-safety";
 import { createClient } from "@/lib/supabase/server";
 import { runSoraAgent } from "@/lib/ai/sora-agent";
 import { matchServiceFaq, buildServiceFaqAnswer, buildServiceFaqUnavailable } from "@/lib/ai/verified-service-faq";
-import { isPolicyQuestion, getVerifiedPolicyAnswer, isServiceInformationQuestion, getVerifiedServiceAnswer } from "@/lib/ai/verified-policy-grounding";
+import { isPolicyQuestion, getVerifiedPolicyAnswer, isServiceInformationQuestion, getVerifiedServiceAnswer, normalizePolicyQuestion, isExplicitOrdinanceQuestion, publicPolicyAuditQuestion } from "@/lib/ai/verified-policy-grounding";
 import { getVerifiedResidentConcernAnswer, getOfflineConversationReply, isWelfareSupportQuestion } from "@/lib/ai/resident-concern-grounding";
 import { getResidentChatMemory, isChatMemoryQuestion, buildSavedConversationRecall, resolvePolicyFollowup } from "@/lib/ai/sora-chat-memory";
 
@@ -131,12 +131,15 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  const originalQuestion = message;
+  message = normalizePolicyQuestion(message);
+
   // First check safe, common service-navigation questions against the existing
   // RLS-protected application catalog. This branch must run BEFORE ANY AI agent,
   // external API call, embedding generation, or LLM-based query normalization.
   // Do not accept catalog entries as authority for fees, eligibility, or hours.
   const faq = matchServiceFaq(message);
-  if (faq) {
+  if (faq && !isExplicitOrdinanceQuestion(message)) {
     let catalogVerified = false;
     try {
       const { data, error } = await supabase
@@ -195,7 +198,7 @@ export async function POST(request: NextRequest) {
     const grounded = await getVerifiedPolicyAnswer(supabase, message, language);
     const auditRecorded = await writeFallbackAudit(supabase, {
       startedAt,
-      userId: user.id, sessionId, query: "POLICY_QUERY:" + (message.match(/\b\d{4}[-–—]\d{4}\b|\bRA\s*\d{3,6}\b/gi)?.slice(0,5).join(", ") || "general"),
+      userId: user.id, sessionId, query: publicPolicyAuditQuestion(originalQuestion, message),
       answer: grounded.answer, citations: grounded.citations,
       flagged: grounded.flagged, modelUsed: "verified-policy-registry/no-llm",
       tokensPrompt: 0, tokensCompletion: 0,

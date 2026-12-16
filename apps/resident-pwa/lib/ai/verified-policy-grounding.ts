@@ -64,7 +64,28 @@ export function ordinanceNumbers(message: string): string[] {
   return [...new Set(Array.from(message.matchAll(/\b(\d{4})\s*[-–—]\s*(\d{4})\b/g), m => m[1]+"-"+m[2]))];
 }
 
+export function normalizePolicyQuestion(message: string): string {
+  // Only known whole-word typos; never fuzzy-match personal names or numbers.
+  return message.normalize("NFKC").replace(/\b(?:ordinace|ordiance|ordinence|ordinnance)\b/gi,"ordinance")
+    .replace(/\bordinaces\b/gi,"ordinances").replace(/\bwaht\b/gi,"what");
+}
+
+export function isExplicitOrdinanceQuestion(message: string): boolean {
+  return /\b(?:ordinances?|ordinansa|ordinansiya)\b/i.test(normalizePolicyQuestion(message));
+}
+
+export function publicPolicyAuditQuestion(original: string, resolved: string): string {
+  // Exact public, low-risk query grammar only. Never store free-form resident incidents or identifiers.
+  const raw = original.trim();
+  const normalized = normalizePolicyQuestion(raw).toLowerCase();
+  const words = normalized.replace(/\b\d{4}\s*[-–—]\s*\d{4}\b/g," ").replace(/\b(?:ra|republic act)\s*(?:no\.?\s*)?\d{3,6}\b/g,"ra");
+  const allowed = /^(?:\s|[?.,!]|\b(?:what|is|the|are|of|in|about|explain|list|show|me|please|tell|which|ordinance|ordinances|ordinansa|ordinansiya|butuan|city|barangay|tandang|sora|policy|policies|law|laws|ra|ano|ang|mga|ng|sa|unsa|unsay|naa|pasabot|aning|anin|balaod|batas|po|no)\b)+$/i;
+  if (raw.length <= 180 && /^[\p{L}\p{N}\s?.,!–—-]+$/u.test(raw) && isExplicitOrdinanceQuestion(normalized) && allowed.test(words)) return raw;
+  return "POLICY_QUERY:" + (ordinanceNumbers(resolved).slice(0,5).join(", ") || republicActNumbers(resolved).slice(0,5).map(n=>"RA "+n).join(", ") || "general");
+}
+
 export function isPolicyQuestion(message: string): boolean {
+  message = normalizePolicyQuestion(message);
   return ordinanceNumbers(message).length > 0 || republicActNumbers(message).length > 0 || /(?:^|[^a-z])(?:polic(?:y|ies|ys)|polisiya|ordinance|ordinances|ordinansa|ordinansiya|patakaran|batas|balaod|lagda|curfew|multa|fine|penalty|penalties|noise|karaoke|regulation|regulasyon|zoning|sanitation|solid waste|basura|garbage|smoking|traffic rule|resolution|reklamo|magreklamo|sumbong|kapitbahay|away|gulo|pananakit|nananakit|sinasaktan|sinaktan|binubugbog|bugbog|saktan|pananakot|pinagbabantaan|abuso|abuse|harass(?:ment)?|bastos|threat|banta|marital|asawa|protection order|evacuation|bagyo|baha|disaster|data privacy|jobseeker|job seeker|first time job|senior citizen|pwd|child abuse|bata|bullying|diskriminasyon|discrimination|labor rights)(?:$|[^a-z])/i.test(message);
 }
 
@@ -163,6 +184,7 @@ export async function getVerifiedServiceAnswer(
 export async function getVerifiedPolicyAnswer(
   supabase: any, message: string, language: Language
 ) {
+  message = normalizePolicyQuestion(message);
   const localityLabel = "Barangay Tandang Sora (Poblacion), Butuan City";
   if (isWrongBarangayQuestion(message)) {
     const answer = language === "en"
@@ -267,6 +289,11 @@ export async function getVerifiedPolicyAnswer(
     }
   }
 
+  // Explicit Butuan ordinance inquiries must not rank social services or national law as city ordinances.
+  const cityOrdinance = isExplicitOrdinanceQuestion(message) && /\bbutuan\b/i.test(message) && !isPersonalSafetyDisclosure(message);
+  if (cityOrdinance) {
+    for (let i=items.length-1;i>=0;i--) if (!items[i].scope.startsWith("Butuan City-wide")) items.splice(i,1);
+  }
   const requestedOrdinances = ordinanceNumbers(message);
   // Exact numbered ordinances are independent of overlapping words or service names.
   // Prefer the reviewed city-code source over duplicate local summaries.
