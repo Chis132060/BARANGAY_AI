@@ -88,22 +88,32 @@ export async function fetchResidents(search = "", filter = "All"): Promise<Resid
     return matchesSearch && matchesCategory;
   });
 
+  // Avatar enrichment is optional; it must not block the registry indefinitely.
   const linkedUserIds = new Set<string>(filtered.map((resident: any) => resident.user_id).filter((id: unknown): id is string => typeof id === "string" && id.length > 0));
   const avatarByUserId = new Map<string, string>();
+  let avatarDeadline: ReturnType<typeof setTimeout> | undefined;
+  let avatarExpired = false;
   try {
     const admin = createAdminClient();
     const ids = Array.from(linkedUserIds);
-    for (let offset = 0; offset < ids.length; offset += 10) {
-      await Promise.all(ids.slice(offset, offset + 10).map(async (id) => {
-        try {
-          const { data, error } = await admin.auth.admin.getUserById(id);
-          if (error) { console.warn("Avatar lookup failed:", error.message); return; }
-          const avatar = data?.user?.user_metadata?.avatar_url;
-          if (typeof avatar === "string" && avatar.startsWith("https://")) avatarByUserId.set(id, avatar);
-        } catch { console.warn("Avatar lookup failed"); }
-      }));
-    }
-  } catch { console.warn("Avatar client unavailable"); }
+    const enrich = async () => {
+      for (let offset = 0; offset < ids.length && !avatarExpired; offset += 10) {
+        await Promise.all(ids.slice(offset, offset + 10).map(async (id) => {
+          try {
+            const { data, error } = await admin.auth.admin.getUserById(id);
+            if (error || avatarExpired) return;
+            const avatar = data?.user?.user_metadata?.avatar_url;
+            if (typeof avatar === "string" && avatar.startsWith("https://")) avatarByUserId.set(id, avatar);
+          } catch { /* initials remain available */ }
+        }));
+      }
+    };
+    await Promise.race([enrich(), new Promise<void>(resolve => { avatarDeadline = setTimeout(resolve, 1200); })]);
+  } catch { /* registry data remains available */ }
+  finally {
+    avatarExpired = true;
+    if (avatarDeadline !== undefined) clearTimeout(avatarDeadline);
+  }
 
   // Cast address relation response object safely
   return filtered.sort((a: any,b: any) => String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || "")) || String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(a.id).localeCompare(String(b.id))).map((res: any) => ({
