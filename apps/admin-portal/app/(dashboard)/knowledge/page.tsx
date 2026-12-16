@@ -71,6 +71,8 @@ export default function KnowledgePage() {
   const [auditError, setAuditError] = useState("");
   const [auditLastUpdated, setAuditLastUpdated] = useState<Date | null>(null);
   const [auditReviewOnly, setAuditReviewOnly] = useState(false);
+  const [auditDraft, setAuditDraft] = useState(false);
+  const [auditDraftVerified, setAuditDraftVerified] = useState(false);
   const auditInFlight = useRef(false);
 
   // Upload form state
@@ -189,7 +191,19 @@ export default function KnowledgePage() {
   const clearForm = () => {
     setTitle(""); setDescription(""); setSourceReference(""); setTextContent(""); setSourceType("txt"); setAudience("public");
     setRevisionOf(undefined);
+    setAuditDraft(false); setAuditDraftVerified(false);
     if (fileRef.current) fileRef.current.value = "";
+  };
+
+  // Start with a blank, human-authored FAQ. Never copy a resident message, response, or audit ID into knowledge.
+  const beginAuditDraft = () => {
+    if (uploading || fileReading || openingDoc !== null) return;
+    if ((title.trim() || textContent.trim() || description.trim() || sourceReference.trim()) && !window.confirm("Discard the unsaved document and start a verified FAQ draft?")) return;
+    clearForm();
+    setSourceType("manual"); setAudience("staff");
+    setAuditDraft(true); setUploadError(""); setUploadSuccess("");
+    setActiveTab("docs");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const openDocument = async (id: string, edit: boolean) => {
@@ -200,6 +214,7 @@ export default function KnowledgePage() {
       if (!result.ok) { setUploadError(result.error); return; }
       const doc = result.document;
       if (!edit) { setViewing(doc); return; }
+      setAuditDraft(false); setAuditDraftVerified(false);
       setRevisionOf(doc.id);
       setTitle(doc.title);
       setDescription(doc.description || "");
@@ -253,6 +268,10 @@ export default function KnowledgePage() {
     e.preventDefault();
     if (!migrationReady) return;
     setUploadError(""); setUploadSuccess("");
+    if (auditDraft && (!sourceReference.trim() || !auditDraftVerified)) {
+      setUploadError("Add an official source and confirm that the FAQ is verified and contains no resident personal information.");
+      return;
+    }
     if (!title.trim() || !textContent.trim()) {
       setUploadError("Please provide a title and document content.");
       return;
@@ -383,10 +402,16 @@ export default function KnowledgePage() {
           <div className="lg:col-span-2">
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
               <h2 className="text-sm font-bold text-gray-800 flex items-center gap-2">
-                <Upload className="h-4 w-4 text-blue-500" /> {revisionOf ? "Edit Knowledge Document — New Draft Revision" : "Upload Knowledge Document"}
+                <Upload className="h-4 w-4 text-blue-500" /> {revisionOf ? "Edit Knowledge Document — New Draft Revision" : auditDraft ? "Create Verified FAQ Draft" : "Upload Knowledge Document"}
               </h2>
 
               <form onSubmit={handleUpload} className="space-y-3">
+                {auditDraft && <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900 space-y-2">
+                  <p>Write a general question and a verified answer using an official barangay or city source. No resident conversation or AI answer is copied. This remains a draft until indexing and separate approval.</p>
+                  <label className="flex items-start gap-2"><input type="checkbox" checked={auditDraftVerified} onChange={e=>setAuditDraftVerified(e.target.checked)} className="mt-0.5" /> I verified the official source and removed names, contact details, IDs, addresses and other private resident information.</label>
+                  <button type="button" onClick={clearForm} className="font-bold underline">Cancel FAQ draft</button>
+                  {!migrationReady && <p>Saving is unavailable until the knowledge database upgrade is complete.</p>}
+                </div>}
                 {revisionOf && <div className="rounded-lg bg-blue-50 p-3 text-xs text-blue-800">Editing creates a new private draft, preserving the original until you approve the revision. <button type="button" onClick={clearForm} className="ml-2 font-bold underline">Cancel edit</button></div>}
                 <div>
                   <label htmlFor="knowledge-title" className="text-xs font-semibold text-gray-600 mb-1 block">Document Title *</label>
@@ -480,7 +505,7 @@ export default function KnowledgePage() {
 
                 <button
                   type="submit"
-                  disabled={!migrationReady || uploading || fileReading || refreshing}
+                  disabled={!migrationReady || uploading || fileReading || refreshing || (auditDraft && (!auditDraftVerified || !sourceReference.trim()))}
                   className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-all shadow flex items-center justify-center gap-2"
                 >
                   {uploading ? (
@@ -638,6 +663,7 @@ export default function KnowledgePage() {
                   <p className="mt-2 whitespace-pre-wrap break-words">Q: {log.query_text}</p>
                   <p className="mt-2 whitespace-pre-wrap break-words">A: {log.response_text}</p>
                 </details>
+                <button type="button" onClick={beginAuditDraft} disabled={uploading || fileReading || openingDoc !== null || !!auditError} className="rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700 disabled:opacity-50">Create verified FAQ draft</button>
                 {log.flagged && log.flag_reason && (
                   <p className="text-[10px] text-red-600 font-medium bg-red-100 px-2 py-1 rounded-lg flex items-center gap-1">
                     <AlertTriangle className="h-3 w-3 shrink-0" />
