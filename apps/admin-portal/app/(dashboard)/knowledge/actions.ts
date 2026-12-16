@@ -6,7 +6,7 @@ import { checkUserPermission } from "../administration/rbac-actions";
 import { checkOriginalName, inspectOriginalFile, isOriginalType, originalMime } from "@/lib/knowledge-original-file.mjs";
 
 type Audience = "public" | "staff" | "admin";
-type SourceType = "txt" | "md" | "manual" | "pdf" | "docx";
+type SourceType = "txt" | "md" | "manual" | "pdf" | "docx" | "html";
 type Action = "canView" | "canCreate" | "canEdit" | "canApprove";
 type DraftInput = { title: string; audience: Audience; sourceType: SourceType; text: string; description?: string; sourceReference?: string; revisionOf?: string; autoPublishReviewed?: boolean };
 
@@ -293,6 +293,7 @@ export async function createOriginalFileUpload(input: DraftInput, filename:strin
       typeof input.text !== "string" || input.text.length > 150000 ||
       input.audience === "admin" && !access.canReadAdmin) throw new Error("Invalid original file draft.");
   checkOriginalName(input.sourceType,filename);
+  if(input.sourceType==="html" && !/^https:\/\/(?:[a-z0-9-]+\.)+gov\.ph(?:\/|$)/i.test(input.sourceReference?.trim()||"")) throw new Error("HTML originals require an official HTTPS government source URL.");
   if(input.revisionOf) { await authorize("canEdit"); await readDoc(access,input.revisionOf); }
   const {data:doc,error} = await access.admin.from("knowledge_docs").insert({
     title:input.title.trim(),source_type:input.sourceType,audience:input.audience,status:"draft",
@@ -325,6 +326,7 @@ export async function finalizeOriginalFileUpload(id:string,text:string,filename:
       throw new Error("Original file integrity mismatch.");
   } else {
     const recorded=await access.admin.from("knowledge_original_files").insert({doc_id:id,sha256:digest,size_bytes:size,original_filename:filename,mime_type:mime});
+    if(recorded.error?.code==="23505") throw new Error("This original file is already recorded or was finalized concurrently. Draft remains unpublished.");
     if(recorded.error) throw new Error("Could not record original file integrity; draft remains unpublished.");
   }
   const base=(process.env.API_BASE_URL||process.env.NEXT_PUBLIC_API_BASE_URL||"").replace(/\/+$/,"");

@@ -12,7 +12,7 @@ from pathlib import Path
 
 MAX_BYTES=10*1024*1024
 MAX_TEXT=150000
-TYPES={"pdf","docx","txt","md"}
+TYPES={"pdf","docx","txt","md","html"}
 WORD="{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 def clean(text):
@@ -100,6 +100,37 @@ def parse_advanced_pdf(data):
         raise ValueError("Advanced extraction incomplete; review required.")
     return clean(result["document"]["content"])
 
+def parse_html(data):
+    """Extract passive text from an official HTML original; no execution or network."""
+    from html.parser import HTMLParser
+    raw=data.decode("utf-8-sig",errors="strict")
+    if not re.search(r"<(?:!doctype\s+html|html\b)",raw[:4096],re.I):
+        raise ValueError("Expected official HTML document.")
+    class Parser(HTMLParser):
+        ignored={"head","script","style","nav","footer","noscript","svg","iframe","template"}
+        blocks={"p","br","li","h1","h2","h3","h4","h5","h6","tr","td","th","div","section","article"}
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.hidden=[]
+            self.parts=[]
+        def handle_starttag(self,tag,attrs):
+            if tag in self.ignored:
+                self.hidden.append(tag)
+            elif not self.hidden and tag in self.blocks:
+                self.parts.append("\n")
+        def handle_endtag(self,tag):
+            if self.hidden and tag==self.hidden[-1]:
+                self.hidden.pop()
+            elif not self.hidden and tag in self.blocks:
+                self.parts.append("\n")
+        def handle_data(self,value):
+            if not self.hidden:
+                self.parts.append(value)
+    parser=Parser()
+    parser.feed(raw)
+    parser.close()
+    return clean("\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip()))
+
 def parse_original(kind,data):
     if kind not in TYPES or not data or len(data)>MAX_BYTES:
         raise ValueError("Unsupported or oversized original.")
@@ -109,6 +140,8 @@ def parse_original(kind,data):
         return parse_pdf(data)
     if kind=="docx":
         return parse_docx(data)
+    if kind=="html":
+        return parse_html(data)
     text=data.decode("utf-8-sig",errors="strict")
     if re.search(r"[\x00-\x08\x0b\x0e-\x1f\x7f]",text):
         raise ValueError("Binary text content.")

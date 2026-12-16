@@ -101,7 +101,7 @@ export default function KnowledgePage() {
   const [sourceReference,setSourceReference] = useState("");
   const [autoPublishReviewed,setAutoPublishReviewed] = useState(false);
   const [audience, setAudience] = useState<"public" | "staff" | "admin">("public");
-  const [sourceType, setSourceType] = useState<"txt" | "md" | "manual" | "pdf" | "docx">("txt");
+  const [sourceType, setSourceType] = useState<"txt" | "md" | "manual" | "pdf" | "docx" | "html">("txt");
   const [textContent, setTextContent] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const [originalFile, setOriginalFile] = useState<File | null>(null);
@@ -177,13 +177,13 @@ export default function KnowledgePage() {
         const bytes = new Uint8Array(await file.slice(0,5).arrayBuffer());
         if (ext === "pdf" && String.fromCharCode(...bytes) !== "%PDF-") throw new Error("This file is not a valid PDF.");
         if (ext === "docx" && (bytes[0] !== 0x50 || bytes[1] !== 0x4b)) throw new Error("This file is not a valid DOCX archive.");
-      } else if (ext !== "txt" && ext !== "md") {
-        throw new Error("Choose PDF, DOCX, TXT, or Markdown.");
+      } else if (ext !== "txt" && ext !== "md" && ext !== "html") {
+        throw new Error("Choose PDF, DOCX, TXT, Markdown, or official HTML.");
       }
       setTextContent("");
       setOriginalFile(file);
       if (!title) setTitle(file.name.replace(/\.[^.]+$/, ""));
-      setSourceType(ext as "txt" | "md" | "pdf" | "docx");
+      setSourceType(ext as "txt" | "md" | "pdf" | "docx" | "html");
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : "Could not read this file.");
       if (fileRef.current) fileRef.current.value = "";
@@ -478,6 +478,7 @@ export default function KnowledgePage() {
                     <label className="text-xs font-semibold text-gray-600 mb-1 block">Type</label>
                     <select
                       value={sourceType}
+                      disabled={Boolean(originalFile)}
                       onChange={(e) => setSourceType(e.target.value as any)}
                       className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 bg-white"
                     >
@@ -486,6 +487,7 @@ export default function KnowledgePage() {
                       <option value="manual">Manual Entry</option>
                       <option value="pdf">PDF</option>
                       <option value="docx">Word (.docx)</option>
+                      <option value="html">Official HTML</option>
                     </select>
                   </div>
                 </div>
@@ -502,7 +504,7 @@ export default function KnowledgePage() {
                   <input
                     ref={fileRef}
                     type="file"
-                    accept=".txt,.md,.pdf,.docx"
+                    accept=".txt,.md,.pdf,.docx,.html"
                     disabled={fileReading || uploading}
                     onChange={handleFileChange}
                     className="w-full text-xs text-gray-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-blue-50 file:text-blue-700 file:font-semibold file:text-xs hover:file:bg-blue-100"
@@ -731,7 +733,7 @@ export default function KnowledgePage() {
               </article>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-2">
-               {["pdf","docx","txt","md"].includes(viewing.source_type) && <>{viewing.source_type !== "docx" && <a target="_blank" rel="noopener noreferrer" href={"/api/documents/knowledge-original?id="+encodeURIComponent(viewing.id)} className="rounded-lg border border-blue-200 px-4 py-2 text-sm text-blue-700">Open original / Print</a>}<a href={"/api/documents/knowledge-original?id="+encodeURIComponent(viewing.id)+"&download=1"} className="rounded-lg border border-blue-200 px-4 py-2 text-sm text-blue-700">Download original file</a></>}
+               {["pdf","docx","txt","md","html"].includes(viewing.source_type) && <>{!["docx","html"].includes(viewing.source_type) && <a target="_blank" rel="noopener noreferrer" href={"/api/documents/knowledge-original?id="+encodeURIComponent(viewing.id)} className="rounded-lg border border-blue-200 px-4 py-2 text-sm text-blue-700">Open original / Print</a>}<a href={"/api/documents/knowledge-original?id="+encodeURIComponent(viewing.id)+"&download=1"} className="rounded-lg border border-blue-200 px-4 py-2 text-sm text-blue-700">Download original file</a></>}
                <button type="button" onClick={printDocument} disabled={!viewing.text} className="rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50">Print extracted text</button>
                <button type="button" onClick={downloadWord} disabled={exporting || !viewing.text} className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50"><Download className="h-4 w-4"/>{exporting?"Preparing…":"Download editable Word (.docx)"}</button>
                <button type="button" onClick={() => openDocument(viewing.id, true)} disabled={!migrationReady || openingDoc !== null} className="rounded-lg bg-blue-600 px-4 py-2 text-white text-sm disabled:opacity-50">Edit as Draft Revision</button>

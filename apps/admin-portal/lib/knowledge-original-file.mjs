@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { inspectOriginalPdf, MAX_ORIGINAL_PDF_BYTES } from "./knowledge-original-pdf.mjs";
 export const ORIGINAL_TYPES = Object.freeze({
  pdf:"application/pdf", docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
- txt:"text/plain", md:"text/markdown",
+ txt:"text/plain", md:"text/markdown", html:"text/html",
 });
 /** @param {string} type */
 export function isOriginalType(type) {
@@ -58,6 +58,7 @@ export function inspectOriginalFile(type,bytes) {
  else {
   text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
   if(!text.trim()||/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text)) throw new Error("Invalid UTF-8 text document.");
+  if(type==="html") { if(!/<(?:!doctype\s+html|html\b)/i.test(text.slice(0,4096))) throw new Error("Expected an official HTML document."); text=null; }
  }
  return {sha256:createHash("sha256").update(b).digest("hex"),size:bytes.length,mime,text};
 }

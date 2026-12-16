@@ -7,8 +7,18 @@ import os
 import re
 from pathlib import Path
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener, HTTPRedirectHandler
+from datetime import date
 from uuid import UUID, uuid5, NAMESPACE_URL
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        raise ValueError("Import API redirects are not permitted.")
+
+def api_json(url,token,body=None,timeout=90):
+    req=Request(url,data=body,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},method="POST" if body is not None else "GET")
+    with build_opener(NoRedirect()).open(req,timeout=timeout) as response:
+        return json.load(response)
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_TEXT = 150000
@@ -43,7 +53,7 @@ def prepare(manifest, root):
     items = []
     numbers, urls, hashes, titles = set(), set(), set(), set()
     for row in manifest:
-        for key in ("number","title","category","source_url","publication_date","legal_status_review","reviewed_by","reviewed_at","source_file","source_sha256","text_file","text_sha256","format"):
+        for key in ("number","title","category","source_url","publication_date","legal_status_review","reviewed_by","reviewed_at","source_file","source_sha256","text_file","text_sha256","format","official_version","jurisdiction"):
             if not isinstance(row.get(key),str) or not row[key].strip():
                 raise ValueError("Incomplete review metadata: " + key)
         if row.get("complete_verified") is not True or row.get("approved_for_import") is not True:
@@ -52,7 +62,10 @@ def prepare(manifest, root):
             raise ValueError("Unsupported source URL, category or format")
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}",row["publication_date"]) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}",row["reviewed_at"]):
             raise ValueError("Provide ISO publication and review dates")
-        identity = norm(row["number"])
+        date.fromisoformat(row["publication_date"]); date.fromisoformat(row["reviewed_at"])
+        if any(len(row[k])>180 for k in ("number","reviewed_by","official_version","jurisdiction")) or len(row["legal_status_review"])>2000:
+            raise ValueError("Provenance field exceeds permitted length")
+        identity = norm(row["number"])+"|"+norm(row["official_version"])+"|"+norm(row["jurisdiction"])
         title = norm(row["title"])
         if len(row["title"]) > 180 or not identity or not title or len(row["source_url"])>1000:
             raise ValueError("Invalid document identity or title length")
@@ -78,14 +91,14 @@ def existing_duplicate(item, records):
     for record in records:
         if record.get("id") == item["id"]:
             continue
-        if norm(record.get("title") or "") == norm(row["title"]) or record.get("source_reference") == row["source_url"] or (target_act and act_number(record.get("title") or "") == target_act):
+        if norm(record.get("title") or "") == norm(row["title"]) or row["source_url"] in (record.get("source_reference"),record.get("file_url")) or (target_act and act_number(record.get("title") or "") == target_act):
             return True
     return False
 
 def load_existing(db):
     rows=[]; start=0
     while True:
-        page=db.table("knowledge_docs").select("id,title,source_reference").order("id").range(start,start+499).execute().data or []
+        page=db.table("knowledge_docs").select("id,title,source_reference,file_url").order("id").range(start,start+499).execute().data or []
         rows.extend(page)
         if len(page)<500: return rows
         start+=500
@@ -103,6 +116,13 @@ def execute_import(items, confirm_target):
         raise ValueError("HTTPS API endpoint required")
     db=create_client(url,key)
     actor=str(UUID(str(db.auth.get_user(token).user.id)))
+    preflight=api_json(api+"/api/v1/ingest/authorize",token,timeout=15)
+    if preflight.get("actor_id")!=actor or preflight.get("project_ref")!=confirm_target:
+        raise ValueError("Import authorization or API project mismatch")
+    from services.ingestion.original_extractor import extract_bounded
+    for item in items:
+        if extract_bounded(item["row"]["format"],item["original"])!=item["text"]:
+            raise ValueError("Reviewed text differs from canonical extraction; regenerate and review before writing")
     records=load_existing(db)
     results=[]
     for item in items:
@@ -111,7 +131,7 @@ def execute_import(items, confirm_target):
             results.append({"number":row["number"],"status":"duplicate_existing"}); continue
         current=db.table("knowledge_docs").select("id,title,status,source_reference,uploaded_by,source_type,audience,extracted_text").eq("id",doc_id).maybe_single().execute()
         existing=current.data if current else None
-        source_type="pdf" if row["format"]=="pdf" else "manual"
+        source_type=row["format"]
         if existing:
             if existing["title"]!=row["title"] or existing["source_reference"]!=row["source_url"] or existing["source_type"]!=source_type:
                 raise ValueError("Conflicting deterministic document identity")
@@ -122,26 +142,31 @@ def execute_import(items, confirm_target):
         else:
             description=f'{row["number"]} | {row["category"]} | {row["publication_date"]} | {row["legal_status_review"]}'
             if len(description)>2000: raise ValueError("Review description exceeds database limit")
-            db.table("knowledge_docs").insert({"id":doc_id,"title":row["title"],"source_type":source_type,"audience":"public","status":"draft","uploaded_by":actor,"description":description,"source_reference":row["source_url"]}).execute()
-        if row["format"]=="pdf":
-            bucket=db.storage.from_("knowledge-originals"); path=doc_id+"/original.pdf"
+            db.table("knowledge_docs").insert({"id":doc_id,"title":row["title"],"source_type":source_type,"audience":"public","status":"draft","uploaded_by":actor,"description":description,"source_reference":row["source_url"],"category":row["category"]}).execute()
+        if row["format"] in {"pdf","html"}:
+            bucket=db.storage.from_("knowledge-originals"); path=doc_id+"/original."+source_type
+            mime="application/pdf" if source_type=="pdf" else "text/html"
             try:
                 stored=bucket.download(path)
             except Exception:
                 # Non-overwriting upload. A conflict or network error stops the batch.
-                bucket.upload(path,item["original"],{"content-type":"application/pdf","upsert":"false"})
+                bucket.upload(path,item["original"],{"content-type":mime,"upsert":"false"})
                 stored=bucket.download(path)
             if sha(stored)!=row["source_sha256"]: raise ValueError("Stored original PDF differs from reviewed source")
-            metadata=db.table("knowledge_original_files").select("sha256,size_bytes").eq("doc_id",doc_id).maybe_single().execute()
-            expected={"sha256":sha(stored),"size_bytes":len(stored)}
+            metadata=db.table("knowledge_original_files").select("sha256,size_bytes,original_filename,mime_type").eq("doc_id",doc_id).maybe_single().execute()
+            expected={"sha256":sha(stored),"size_bytes":len(stored),"original_filename":Path(row["source_file"]).name,"mime_type":mime}
             if metadata and metadata.data:
                 if metadata.data!=expected: raise ValueError("Original PDF metadata mismatch")
             else:
                 db.table("knowledge_original_files").insert({"doc_id":doc_id,**expected}).execute()
-        body=json.dumps({"doc_id":doc_id,"text":item["text"],"metadata":{"title":row["title"],"source_type":source_type,"audience":"public",**({"original_sha256":row["source_sha256"]} if source_type=="pdf" else {})}}).encode()
-        req=Request(api+"/api/v1/ingest",data=body,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},method="POST")
-        with urlopen(req,timeout=90) as response:
-            result=json.load(response)
+        provenance={"official_identity":norm(row["number"]),"official_version":norm(row["official_version"]),"jurisdiction":norm(row["jurisdiction"]),"source_url":row["source_url"],"publication_date":row["publication_date"],"legal_status_review":row["legal_status_review"],"reviewed_by":row["reviewed_by"],"reviewed_at":row["reviewed_at"],"reviewed_text_sha256":row["text_sha256"],"original_sha256":row["source_sha256"]}
+        prior=db.table("knowledge_document_provenance").select(",".join(provenance)).eq("doc_id",doc_id).maybe_single().execute()
+        if prior and prior.data:
+            if prior.data!=provenance: raise ValueError("Existing provenance differs from review manifest")
+        else:
+            db.table("knowledge_document_provenance").insert({"doc_id":doc_id,**provenance}).execute()
+        body=json.dumps({"doc_id":doc_id,"text":"","metadata":{"original_sha256":row["source_sha256"]}}).encode()
+        result=api_json(api+"/api/v1/ingest",token,body)
         if not isinstance(result.get("chunks_created"),int) or result["chunks_created"]<1:
             raise RuntimeError("No confirmed indexed chunks")
         check=db.table("knowledge_docs").select("status,extracted_text").eq("id",doc_id).single().execute().data

@@ -55,6 +55,18 @@ def knowledge_document(db, doc_id, actor_role):
     return doc
 
 
+@router.get("/ingest/authorize")
+async def authorize_knowledge_import(authorization: Optional[str] = Header(default=None)):
+    """Verify document-manager permission before an offline importer writes drafts."""
+    from core.config import settings
+    from urllib.parse import urlparse
+    user=await require_user(authorization)
+    require_document_manager(user["id"])
+    host=urlparse(settings.SUPABASE_URL).hostname
+    if not host:
+        raise HTTPException(status_code=503,detail="Knowledge import target not configured.")
+    return {"actor_id":user["id"],"project_ref":host.split(".")[0]}
+
 @router.post("/ingest")
 async def ingest_document(request: IngestRequest, authorization: Optional[str] = Header(default=None)):
     """Store an authorized immutable draft and start bounded indexing."""
