@@ -169,7 +169,7 @@ class OpenDataLoaderService:
                 endpoint = urlparse(settings.PDF_HYBRID_URL)
                 if endpoint.scheme != "http" or endpoint.hostname not in {"127.0.0.1", "localhost", "::1"} or endpoint.username or endpoint.password:
                     raise ServiceError("INVALID_HYBRID_CONFIG", "Hybrid backend must be local.", 503)
-                kwargs.update(hybrid="docling-fast", hybrid_mode="auto", hybrid_url=settings.PDF_HYBRID_URL, hybrid_fallback=False)
+                kwargs.update(hybrid="docling-fast", hybrid_mode="auto", hybrid_url=settings.PDF_HYBRID_URL, hybrid_timeout=120000, hybrid_fallback=False)
             opendataloader_pdf.convert(**kwargs, sanitize=True)
 
             # Primary output file: <pdf_stem><suffix>
@@ -266,7 +266,8 @@ class OpenDataLoaderService:
             source=Path(temp)/"input.pdf"
             target=Path(temp)/"result.json"
             source.write_bytes(data)
-            env={**os.environ,"JAVA_TOOL_OPTIONS":"-Xmx512m -XX:MaxMetaspaceSize=192m -XX:ActiveProcessorCount=2"}
+            env={k:v for k,v in os.environ.items() if k in {"PATH","JAVA_HOME","HOME","TMPDIR","TEMP","TMP","SYSTEMROOT","WINDIR","LANG","LC_ALL","PYTHONPATH","PDF_MAX_BYTES","PDF_HYBRID_ENABLED","PDF_HYBRID_URL"}}
+            env["JAVA_TOOL_OPTIONS"]="-Xmx512m -XX:MaxMetaspaceSize=192m -XX:ActiveProcessorCount=2"
             proc=await asyncio.create_subprocess_exec(*self._worker_command(source,target,output_format),
                 stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL,
                 env=env,**({"start_new_session":True} if os.name=="posix" else {}))

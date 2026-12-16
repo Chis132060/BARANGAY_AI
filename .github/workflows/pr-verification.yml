@@ -119,6 +119,76 @@ jobs:
           PYTHONPATH: apps/api
         run: python -m unittest discover -s apps/api/tests -p test_usage_tracking.py
 
+  original-storage-sql:
+    name: Isolated original-storage migration and publication verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: fixture-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify SQL on disposable database
+        env:
+          PGPASSWORD: fixture-only
+        run: psql -h 127.0.0.1 -U postgres -d postgres -f tests/knowledge_import/original_storage_fixture.sql
+
+  hybrid-ocr-runtime:
+    name: Real hybrid OCR scanned and mixed PDF fixtures
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install isolated hybrid dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-tgl fonts-dejavu-core
+          python -m pip install -r services/ai/pdf-processor/requirements.txt "opendataloader-pdf[hybrid]==2.6.0" reportlab==4.4.4
+      - name: Execute real hybrid OCR with CPU and time limits
+        working-directory: services/ai/pdf-processor
+        env:
+          PDF_HYBRID_ENABLED: 'true'
+          PDF_HYBRID_URL: http://127.0.0.1:5002
+          PDF_EXTRACTION_TIMEOUT_SECONDS: '150'
+          OMP_NUM_THREADS: '2'
+        run: |
+          set -euo pipefail
+          mkdir -p qa-evidence
+          opendataloader-pdf-hybrid --host 127.0.0.1 --port 5002 --force-ocr --ocr-engine tesseract --ocr-lang eng,tgl --device cpu --max-file-size 10 > qa-evidence/hybrid.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:5002/openapi.json >/dev/null; then break; fi
+            kill -0 "$pid"
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:5002/openapi.json >/dev/null
+          PYTHONPATH=. /usr/bin/time -v python tests/hybrid_runtime.py 2>&1 | tee qa-evidence/ocr-results.log
+      - name: Preserve OCR runtime evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hybrid-ocr-runtime-evidence
+          path: services/ai/pdf-processor/qa-evidence/
+          if-no-files-found: warn
+          retention-days: 14
+
   voice-auth-runtime:
     name: API voice authorization runtime tests
     runs-on: ubuntu-24.04
