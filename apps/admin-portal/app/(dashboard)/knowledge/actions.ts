@@ -339,10 +339,12 @@ export async function finalizeOriginalFileUpload(id:string,text:string,filename:
   if(!Number.isInteger(result.chunks_created)||result.chunks_created<1) throw new Error("No indexed text returned.");
   let publication:"active"|"pending_index"|"review_required"="review_required";
   // File integrity alone is not evidence of legal authenticity.
+  const indexedDoc=await readDoc(access,id);
+  if(!indexedDoc.extracted_text) throw new Error("Indexed original content was not confirmed.");
   const approval=await prepareUploadPublication(access,{
-    title:doc.title,text,audience:doc.audience,sourceType:doc.source_type as SourceType,
+    title:doc.title,text:indexedDoc.extracted_text,audience:doc.audience,sourceType:doc.source_type as SourceType,
     revisionOf:doc.revision_of||undefined,autoPublishReviewed:autoPublishReviewed===true,
-  },doc.title,text,doc.source_reference||"");
+  },doc.title,indexedDoc.extracted_text,doc.source_reference||"");
   if(approval) {
     try {if(await rememberUploadPublication(access,id,approval)) publication=await tryReviewedUploadPublication(access,id);}
     catch {console.warn("Original upload retained for review.");}

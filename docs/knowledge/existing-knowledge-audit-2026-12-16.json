@@ -13,9 +13,12 @@
     "modern_gemini_rows": 0,
     "modern_local_rows": 0,
     "modern_fully_indexed_docs": 0,
-    "explicit_active_chunks": 0,
     "published_verified_catalog_entries": 29,
-    "exact_catalog_links": 29
+    "exact_catalog_links": 29,
+    "approved_chunks": 28,
+    "draft_chunks": 10,
+    "documents_with_approved_chunks": 28,
+    "documents_with_draft_chunks": 3
   },
   "limitations": "Catalog link matches are metadata evidence, not independent source, legal status, original-file, or retrieval verification. No modifications or publication changes.",
   "records": [
@@ -31,11 +34,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "b3b221d9-cad5-42d5-8ad7-adcc428f2081",
@@ -49,11 +53,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "7382f247-ab45-5089-9d4f-2ae6ab2aba1c",
@@ -67,11 +72,12 @@
       "distinct_chunk_hashes": 4,
       "legacy_vectors": 4,
       "keyword_vectors": 4,
-      "active_chunks": 0,
       "exact_catalog_links": 0,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 0,
+      "draft_chunks": 4
     },
     {
       "id": "fedc9482-6a36-4826-a443-0a2e7b49a0bf",
@@ -85,11 +91,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "7ac1053d-8e22-4372-8688-ccd7196812ef",
@@ -103,11 +110,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "dd59950f-5128-4e0b-b794-d29c4c357fc4",
@@ -121,11 +129,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "2b5c702e-57ad-4893-a054-4233fe2c2c52",
@@ -139,11 +148,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "26ed3e47-d75e-4786-bed5-417bd432a43d",
@@ -157,11 +167,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "45c02b3e-02b3-491d-a80e-e5feafb483ac",
@@ -175,11 +186,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "4f3830e1-80ff-412b-8a3c-a21992d0c29a",
@@ -193,11 +205,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "078ada85-2dce-49ff-8a05-f8491d04e9be",
@@ -211,11 +224,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 0,
+      "draft_chunks": 1
     },
     {
       "id": "5394d13a-b998-4ce3-8d7a-4178b2e78f45",
@@ -229,11 +243,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "3c7b62b3-175f-45af-8d6f-958e26e55a4d",
@@ -247,11 +262,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "2abcc93a-634c-551c-b37a-b7a6c4ea2e03",
@@ -265,11 +281,12 @@
       "distinct_chunk_hashes": 5,
       "legacy_vectors": 5,
       "keyword_vectors": 5,
-      "active_chunks": 0,
       "exact_catalog_links": 0,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 0,
+      "draft_chunks": 5
     },
     {
       "id": "8a4847f2-810d-40b8-bf59-d47473e97295",
@@ -283,11 +300,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "b15fd74a-4b15-47e2-93e6-6cb2593b38dd",
@@ -301,11 +319,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "0cefd7dd-6e0e-48da-bba1-3f25c51e137b",
@@ -319,11 +338,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "453bd742-d45d-499e-99ff-86e83ce1cc66",
@@ -337,11 +357,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "4a6ee5de-39f2-45c2-ae74-e4ca5e02058f",
@@ -355,11 +376,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "03673466-832c-432d-85d5-e0a17b7cc627",
@@ -373,11 +395,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "fc959bfd-4aeb-4165-83b6-7180cd3fa4bb",
@@ -391,11 +414,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "d1c4ab22-8bb9-4d91-8037-af8559ccdbbd",
@@ -409,11 +433,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "213f9d4d-59b3-4aca-88e1-a4d62ed202df",
@@ -427,11 +452,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "ca1c668c-67b4-4364-b2ca-ac5d0b26ff11",
@@ -445,11 +471,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "337e9f6d-5039-4b89-a491-6cd2c692b765",
@@ -463,11 +490,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "88277fa9-a8f1-4537-9d8b-c95d29365a72",
@@ -481,11 +509,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "3aed956e-0641-454a-bf0f-1ff4b358681e",
@@ -499,11 +528,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "a5bb7d0f-7ba1-446d-938e-914c1e5d5518",
@@ -517,11 +547,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "0fb6aa02-44db-4eb0-9bdd-b7e0df8db9a8",
@@ -535,11 +566,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "235366fc-b281-4750-984f-2ee8d722cafe",
@@ -553,11 +585,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     },
     {
       "id": "e13afe38-953e-4fc6-9cdf-8357d93c06bb",
@@ -571,11 +604,12 @@
       "distinct_chunk_hashes": 1,
       "legacy_vectors": 0,
       "keyword_vectors": 1,
-      "active_chunks": 0,
       "exact_catalog_links": 1,
       "full_source_review": "pending",
       "original_bytes_verified": false,
-      "retrieval_verified": false
+      "retrieval_verified": false,
+      "approved_chunks": 1,
+      "draft_chunks": 0
     }
   ]
 }

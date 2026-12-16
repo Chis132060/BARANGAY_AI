@@ -1,0 +1,139 @@
+"""Bounded original-file extraction. Original bytes are never replaced."""
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import zipfile
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+MAX_BYTES=10*1024*1024
+MAX_TEXT=150000
+TYPES={"pdf","docx","txt","md"}
+WORD="{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+def clean(text):
+    result=text.strip()
+    if not result or len(result)>MAX_TEXT or "\x00" in result:
+        raise ValueError("Empty, binary, or oversized extracted text.")
+    return result
+
+def parse_docx(data):
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        entries=archive.infolist()
+        if len(entries)>2048 or sum(e.file_size for e in entries)>64*1024*1024:
+            raise ValueError("DOCX expansion limit exceeded.")
+        names=set()
+        for e in entries:
+            name=e.filename
+            if name in names or name.startswith("/") or "\\" in name or ".." in name.split("/") or e.flag_bits&1 or e.file_size>32*1024*1024 or re.search(r"vbaProject|\.bin$",name,re.I):
+                raise ValueError("Unsafe DOCX entry.")
+            names.add(name)
+        if not {"[Content_Types].xml","word/document.xml"}<=names:
+            raise ValueError("Missing Word document parts.")
+        parts=["word/document.xml"]+sorted(n for n in names if re.fullmatch(r"word/(?:header\d+|footer\d+|footnotes|endnotes)\.xml",n))
+        output=[]
+        for name in parts:
+            xml=archive.read(name)
+            if re.search(br"<!\s*(?:DOCTYPE|ENTITY)",xml,re.I):
+                raise ValueError("External or custom XML entities are not allowed.")
+            root=ET.fromstring(xml)
+            for p in root.iter(WORD+"p"):
+                words=[]
+                for node in p.iter():
+                    if node.tag==WORD+"t":
+                        words.append(node.text or "")
+                    elif node.tag in (WORD+"tab",WORD+"br",WORD+"cr"):
+                        words.append(" ")
+                output.append("".join(words))
+        return clean("\n".join(output))
+
+def parse_pdf(data):
+    from pypdf import PdfReader
+    if not re.match(br"%PDF-(?:1\.[0-7]|2\.0)[\r\n]",data) or not re.search(br"%%EOF[\x00\t\n\f\r ]*$",data[-2048:]):
+        raise ValueError("Invalid or incomplete PDF.")
+    reader=PdfReader(io.BytesIO(data),strict=True)
+    if reader.is_encrypted or not 1<=len(reader.pages)<=200:
+        raise ValueError("Encrypted, empty or oversized-page-count PDF.")
+    root=reader.trailer["/Root"]
+    names=root.get("/Names")
+    if "/OpenAction" in root or "/AA" in root or (names and ("/JavaScript" in names.get_object() or "/EmbeddedFiles" in names.get_object())):
+        raise ValueError("PDF contains active actions or embedded content; review required.")
+    pages=[]
+    for page in reader.pages:
+        if "/AA" in page:
+            raise ValueError("PDF page has active actions; review required.")
+        text=(page.extract_text() or "").strip()
+        if not text:
+            raise ValueError("PDF has a page without readable text; OCR or manual completeness review required.")
+        pages.append(text)
+        if sum(len(p) for p in pages)>MAX_TEXT:
+            raise ValueError("Extracted text exceeds ingestion limit.")
+    return clean("\n\n".join(pages))
+
+def parse_original(kind,data):
+    if kind not in TYPES or not data or len(data)>MAX_BYTES:
+        raise ValueError("Unsupported or oversized original.")
+    if kind=="pdf":
+        return parse_pdf(data)
+    if kind=="docx":
+        return parse_docx(data)
+    text=data.decode("utf-8-sig",errors="strict")
+    if re.search(r"[\x00-\x08\x0b\x0e-\x1f\x7f]",text):
+        raise ValueError("Binary text content.")
+    return clean(text)
+
+def extract_bounded(kind,data):
+    if kind not in TYPES or not data or len(data)>MAX_BYTES:
+        raise ValueError("Unsupported or oversized original.")
+    try:
+        result=subprocess.run([sys.executable,str(Path(__file__).resolve()),kind],input=data,
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20,
+            env={"PATH":os.defpath,"PYTHONIOENCODING":"utf-8"},check=False)
+        if result.returncode!=0:
+            raise ValueError("Original extraction failed or requires OCR/security review.")
+        return clean(result.stdout.decode("utf-8"))
+    except subprocess.TimeoutExpired as error:
+        raise ValueError("Original extraction exceeded time limit.") from error
+
+def canonical_text_for_draft(db,doc,request_text,claimed_hash=None):
+    """Legacy rows without a stored original retain the old text-draft path."""
+    kind=doc.get("source_type")
+    if kind not in TYPES:
+        return clean(request_text)
+    try:
+        result=db.table("knowledge_original_files").select("sha256,size_bytes").eq("doc_id",doc["id"]).maybe_single().execute()
+    except Exception as error:
+        # Allow the previous schema only when no caller claims a stored original.
+        if not claimed_hash and getattr(error,"code",None) in {"42P01","PGRST205"}:
+            return clean(request_text)
+        raise
+    metadata=result.data if result else None
+    if not metadata:
+        if claimed_hash:
+            raise ValueError("Original checksum metadata missing.")
+        return clean(request_text)
+    data=db.storage.from_("knowledge-originals").download(doc["id"]+"/original."+kind)
+    actual=hashlib.sha256(data).hexdigest()
+    if actual!=metadata["sha256"] or len(data)!=metadata["size_bytes"] or (claimed_hash and claimed_hash!=actual):
+        raise ValueError("Stored original checksum or size mismatch.")
+    return extract_bounded(kind,data)
+
+def worker():
+    try:
+        if sys.platform.startswith("linux"):
+            import resource
+            resource.setrlimit(resource.RLIMIT_CPU,(12,12))
+            resource.setrlimit(resource.RLIMIT_AS,(256*1024*1024,256*1024*1024))
+        data=sys.stdin.buffer.read(MAX_BYTES+1)
+        text=parse_original(sys.argv[1],data)
+        sys.stdout.buffer.write(text.encode("utf-8"))
+        return 0
+    except Exception:
+        return 1
+
+if __name__=="__main__":
+    raise SystemExit(worker())

@@ -10,6 +10,7 @@ from services.orchestrator import rag_service
 from services.audit_service import audit_service
 from services.ai.usage_tracking import begin_usage_tracking, finish_usage_tracking, format_model_label
 from services.supabase_service import get_supabase_client
+from services.ingestion.original_extractor import canonical_text_for_draft
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -72,9 +73,14 @@ async def ingest_document(request: IngestRequest, authorization: Optional[str] =
             raise HTTPException(status_code=409, detail="Only private drafts may be indexed.")
         if str(doc.get("uploaded_by")) != user["id"]:
             require_document_manager(user["id"],"edit")
-        if doc.get("extracted_text") is not None and doc["extracted_text"] != request.text.strip():
+        import asyncio
+        try:
+            canonical = await asyncio.to_thread(canonical_text_for_draft,db,doc,request.text,(request.metadata or {}).get("original_sha256"))
+        except ValueError as error:
+            raise HTTPException(status_code=422,detail="Original file validation or extraction failed; review required.") from error
+        if doc.get("extracted_text") is not None and doc["extracted_text"] != canonical:
             raise HTTPException(status_code=409, detail="Create a new revision to edit indexed text.")
-        chunk_count = await rag_service.ingest_document(doc_id=doc_id,text=request.text)
+        chunk_count = await rag_service.ingest_document(doc_id=doc_id,text=canonical)
         return {"status":"stored","chunks_created":chunk_count}
     except HTTPException:
         raise

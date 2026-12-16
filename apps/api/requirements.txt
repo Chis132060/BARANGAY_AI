@@ -14,3 +14,6 @@ langchain-core<0.4.0
 # sentence-transformers is intentionally optional: it pulls in PyTorch/CUDA,
 # which exceeds the 512 MiB Render Free memory limit. Use Gemini embeddings.
 strawberry-graphql[fastapi]
+
+# Original-file extraction runs in a bounded child process.
+pypdf==7.4.0

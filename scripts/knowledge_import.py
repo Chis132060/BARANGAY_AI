@@ -138,7 +138,7 @@ def execute_import(items, confirm_target):
                 if metadata.data!=expected: raise ValueError("Original PDF metadata mismatch")
             else:
                 db.table("knowledge_original_files").insert({"doc_id":doc_id,**expected}).execute()
-        body=json.dumps({"doc_id":doc_id,"text":item["text"],"metadata":{"title":row["title"],"source_type":source_type,"audience":"public"}}).encode()
+        body=json.dumps({"doc_id":doc_id,"text":item["text"],"metadata":{"title":row["title"],"source_type":source_type,"audience":"public",**({"original_sha256":row["source_sha256"]} if source_type=="pdf" else {})}}).encode()
         req=Request(api+"/api/v1/ingest",data=body,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},method="POST")
         with urlopen(req,timeout=90) as response:
             result=json.load(response)

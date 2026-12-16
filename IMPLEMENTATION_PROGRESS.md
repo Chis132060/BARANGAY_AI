@@ -42,3 +42,7 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## Official source acquisition
 - Expanded discovery manifest from 7 to 26 document identities; RA 11032 and RA 11313 marked already present. All remain unapproved as complete imports. Added official government alternative URLs for two laws, bounded HTTPS collection, byte checksums, candidate extraction and offline tests. Existing Python CI job now attempts retrieval and publishes actual original-byte artifacts and per-source failure evidence. Collection is not legal review, activation, or ingestion. No production writes. 0/100 imported until verified records actually exist.
+
+## Canonical original-file ingestion and audit correction
+- Corrected publication evidence: chunk enum is approved/draft, not active. 28 approved chunks in 28 documents, 10 draft chunks in 3 documents. Earlier zero-active-chunk count described a nonexistent status and does not measure approval. Per-record JSON corrected. Modern vectors still zero.
+- API extracts canonical content from checksum-verified original bytes in a time-/CPU-/memory-bounded child process; PDF via pinned pypdf, DOCX via bounded XML ZIP parsing, UTF-8 text directly. Blank/scanned pages and unsafe/invalid documents fail closed into review; OCR not implemented. File approval uses saved extracted content, not submitted browser text. Existing legacy no-original drafts remain compatible. Added isolated fixtures and CI step. No migration or import executed. Latest CI pending.
