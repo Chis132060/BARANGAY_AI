@@ -52,5 +52,8 @@ class OriginalExtractionTests(unittest.TestCase):
             def from_(self,_): return self
             def download(self,_): return original
         self.assertEqual(canonical_text_for_draft(DB(),{"id":"fixture","source_type":"txt"},"fabricated text"),"Original fixture")
+        self.assertEqual(canonical_text_for_draft(DB(),{"id":"fixture","source_type":"txt"},"",meta["sha256"]),"Original fixture")
+        with self.assertRaises(ValueError):
+            canonical_text_for_draft(DB(),{"id":"fixture","source_type":"manual"},"",meta["sha256"])
         with self.assertRaises(ValueError):
             canonical_text_for_draft(DB(),{"id":"fixture","source_type":"txt"},"fabricated text","wrong")

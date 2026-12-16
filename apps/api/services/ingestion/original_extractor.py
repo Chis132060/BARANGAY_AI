@@ -51,7 +51,7 @@ def parse_docx(data):
                 output.append("".join(words))
         return clean("\n".join(output))
 
-def parse_pdf(data):
+def validate_pdf_structure(data):
     from pypdf import PdfReader
     if not re.match(br"%PDF-(?:1\.[0-7]|2\.0)[\r\n]",data) or not re.search(br"%%EOF[\x00\t\n\f\r ]*$",data[-2048:]):
         raise ValueError("Invalid or incomplete PDF.")
@@ -62,10 +62,15 @@ def parse_pdf(data):
     names=root.get("/Names")
     if "/OpenAction" in root or "/AA" in root or (names and ("/JavaScript" in names.get_object() or "/EmbeddedFiles" in names.get_object())):
         raise ValueError("PDF contains active actions or embedded content; review required.")
-    pages=[]
     for page in reader.pages:
         if "/AA" in page:
             raise ValueError("PDF page has active actions; review required.")
+    return reader
+
+def parse_pdf(data):
+    reader=validate_pdf_structure(data)
+    pages=[]
+    for page in reader.pages:
         text=(page.extract_text() or "").strip()
         if not text:
             raise ValueError("PDF has a page without readable text; OCR or manual completeness review required.")
@@ -84,10 +89,7 @@ def parse_advanced_pdf(data):
     if not token or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or (parsed.scheme!="https" and not (parsed.scheme=="http" and (parsed.hostname in {"localhost","127.0.0.1","::1"} or parsed.hostname.endswith(".railway.internal")))):
         raise ValueError("Internal PDF processor configuration invalid.")
     # pypdf validates structure and physical page count without rejecting scans.
-    from pypdf import PdfReader
-    reader=PdfReader(io.BytesIO(data),strict=True)
-    if reader.is_encrypted or not 1<=len(reader.pages)<=200:
-        raise ValueError("Encrypted or unsupported page count.")
+    reader=validate_pdf_structure(data)
     with httpx.Client(timeout=15.0,follow_redirects=False,trust_env=False) as client:
         response=client.post(endpoint+"/api/v1/documents/upload",headers={"Authorization":"Bearer "+token},
             files={"file":("original.pdf",data,"application/pdf")})
@@ -129,6 +131,8 @@ def canonical_text_for_draft(db,doc,request_text,claimed_hash=None):
     """Legacy rows without a stored original retain the old text-draft path."""
     kind=doc.get("source_type")
     if kind not in TYPES:
+        if claimed_hash:
+            raise ValueError("Original checksum is not applicable to this document type.")
         return clean(request_text)
     try:
         result=db.table("knowledge_original_files").select("sha256,size_bytes").eq("doc_id",doc["id"]).maybe_single().execute()

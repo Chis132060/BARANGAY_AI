@@ -33,3 +33,12 @@ test("original PDF activation uses the existing authorized review and index gate
  assert.match(a,/tryReviewedUploadPublication/);
  assert.ok(a.indexOf("inspectOriginalFile")<a.indexOf("prepareUploadPublication"));
 });
+
+test("file selection does not require browser text or reject image-only PDFs",()=>{
+ const p=read("../app/(dashboard)/knowledge/page.tsx");
+ const file=p.split("const handleFileChange")[1].split("const clearForm")[0];
+ assert.doesNotMatch(file,/getTextContent|extractRawText|No readable text found/);
+ assert.match(p,/!title.trim\(\) \|\| \(!originalFile && !textContent.trim\(\)\)/);
+ const a=read("../app/(dashboard)/knowledge/actions.ts");
+ assert.match(a,/text:decoded\?\.trim\(\) \?\? ""/);
+});

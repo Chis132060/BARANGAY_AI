@@ -290,7 +290,7 @@ export async function createOriginalFileUpload(input: DraftInput, filename:strin
   await requireKnowledgeMigration(access);
   if (!input || !isOriginalType(input.sourceType) || !["public","staff","admin"].includes(input.audience) ||
       typeof input.title !== "string" || !input.title.trim() || input.title.length > 180 ||
-      typeof input.text !== "string" || !input.text.trim() || input.text.length > 150000 ||
+      typeof input.text !== "string" || input.text.length > 150000 ||
       input.audience === "admin" && !access.canReadAdmin) throw new Error("Invalid original file draft.");
   checkOriginalName(input.sourceType,filename);
   if(input.revisionOf) { await authorize("canEdit"); await readDoc(access,input.revisionOf); }
@@ -312,12 +312,12 @@ export async function finalizeOriginalFileUpload(id:string,text:string,filename:
   if(ownerError || owner?.uploaded_by!==access.user.id || doc.status!=="draft" || !isOriginalType(doc.source_type))
     throw new Error("Original file draft not permitted.");
   checkOriginalName(doc.source_type,filename);
-  if(typeof text!=="string" || !text.trim() || text.length>150000) throw new Error("Invalid extracted text.");
+  if(typeof text!=="string" || text.length>150000) throw new Error("Invalid submitted text.");
   const {data:file,error}=await access.admin.storage.from("knowledge-originals").download(id+"/original."+doc.source_type);
   if(error || !file) throw new Error("Original file upload is missing.");
   const bytes=new Uint8Array(await file.arrayBuffer());
   const {sha256:digest,size,mime,text:decoded}=inspectOriginalFile(doc.source_type,bytes);
-  if(decoded!==null && decoded.trim()!==text.trim()) throw new Error("Submitted text differs from the original file.");
+  if(decoded!==null && text.trim() && decoded.trim()!==text.trim()) throw new Error("Submitted text differs from the original file.");
   const stored=await access.admin.from("knowledge_original_files").select("sha256,size_bytes,original_filename,mime_type").eq("doc_id",id).maybeSingle();
   if(stored.error) throw new Error("Original file metadata storage is unavailable.");
   if(stored.data) {
@@ -332,7 +332,7 @@ export async function finalizeOriginalFileUpload(id:string,text:string,filename:
   const {data:{session}}=await access.session.auth.getSession();
   if(!session?.access_token) throw new Error("Sign in again.");
   const response=await fetch(base+"/api/v1/ingest",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session.access_token},
-    body:JSON.stringify({doc_id:id,text:text.trim(),metadata:{title:doc.title,source_type:doc.source_type,audience:doc.audience,original_sha256:digest}}),
+    body:JSON.stringify({doc_id:id,text:decoded?.trim() ?? "",metadata:{title:doc.title,source_type:doc.source_type,audience:doc.audience,original_sha256:digest}}),
     signal:AbortSignal.timeout(45000),cache:"no-store"});
   if(!response.ok) throw new Error("Indexing failed. Original file remains in the unpublished draft.");
   const result=await response.json();

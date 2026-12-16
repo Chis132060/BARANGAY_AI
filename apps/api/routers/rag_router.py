@@ -64,8 +64,13 @@ async def ingest_document(request: IngestRequest, authorization: Optional[str] =
         doc_id = str(UUID(request.doc_id))
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid document ID")
-    if not request.text.strip() or len(request.text) > 150000:
-        raise HTTPException(status_code=400, detail="Provide readable text of up to 150000 characters.")
+    claimed_hash = (request.metadata or {}).get("original_sha256")
+    if len(request.text) > 150000 or (not request.text.strip() and not claimed_hash):
+        raise HTTPException(status_code=400, detail="Provide readable text or a checksum-verified original file.")
+    if claimed_hash is not None:
+        import re
+        if not isinstance(claimed_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", claimed_hash):
+            raise HTTPException(status_code=400, detail="Invalid original checksum.")
     try:
         db = get_supabase_client()
         doc = knowledge_document(db,doc_id,actor_role)
@@ -75,7 +80,7 @@ async def ingest_document(request: IngestRequest, authorization: Optional[str] =
             require_document_manager(user["id"],"edit")
         import asyncio
         try:
-            canonical = await asyncio.to_thread(canonical_text_for_draft,db,doc,request.text,(request.metadata or {}).get("original_sha256"))
+            canonical = await asyncio.to_thread(canonical_text_for_draft,db,doc,request.text,claimed_hash)
         except ValueError as error:
             raise HTTPException(status_code=422,detail="Original file validation or extraction failed; review required.") from error
         if doc.get("extracted_text") is not None and doc["extracted_text"] != canonical:

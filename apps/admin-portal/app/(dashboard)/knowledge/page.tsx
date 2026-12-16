@@ -171,38 +171,16 @@ export default function KnowledgePage() {
       if (file.size === 0) throw new Error("The file is empty.");
       if (file.size > 10 * 1024 * 1024) throw new Error("Files must be 10 MB or smaller.");
       const ext = file.name.split(".").pop()?.toLowerCase();
-      let text = "";
-      if (ext === "pdf") {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        if (String.fromCharCode(...bytes.slice(0,5)) !== "%PDF-") throw new Error("This file is not a valid PDF.");
-        const pdfjs = await import("pdfjs-dist");
-        pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.mjs`;
-        const pdf = await pdfjs.getDocument({ data: bytes, isEvalSupported: false }).promise;
-        try {
-          if (pdf.numPages > 200) throw new Error("PDFs must contain 200 pages or fewer.");
-          const pages: string[] = [];
-          for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
-            const page = await pdf.getPage(pageNumber);
-            const content = await page.getTextContent();
-            pages.push(content.items.map(item => "str" in item ? item.str : "").join(" "));
-          }
-          text = pages.join("\n\n");
-        } finally { await pdf.destroy(); }
-      } else if (ext === "docx") {
-        const arrayBuffer = await file.arrayBuffer();
-        const header = new Uint8Array(arrayBuffer,0,Math.min(4,arrayBuffer.byteLength));
-        if (header[0] !== 0x50 || header[1] !== 0x4b) throw new Error("This file is not a valid DOCX archive.");
-        const mammoth = await import("mammoth");
-        text = (await mammoth.extractRawText({ arrayBuffer })).value;
-      } else if (ext === "txt" || ext === "md") {
-        text = await file.text();
-      } else {
+      // The server extracts from immutable stored bytes. Do not reject scanned
+      // PDFs or require a remote browser worker just to select a file.
+      if (ext === "pdf" || ext === "docx") {
+        const bytes = new Uint8Array(await file.slice(0,5).arrayBuffer());
+        if (ext === "pdf" && String.fromCharCode(...bytes) !== "%PDF-") throw new Error("This file is not a valid PDF.");
+        if (ext === "docx" && (bytes[0] !== 0x50 || bytes[1] !== 0x4b)) throw new Error("This file is not a valid DOCX archive.");
+      } else if (ext !== "txt" && ext !== "md") {
         throw new Error("Choose PDF, DOCX, TXT, or Markdown.");
       }
-      if (text.includes("\0")) throw new Error("Binary content cannot be uploaded as text.");
-      if (!text.trim()) throw new Error("No readable text found. Scanned PDFs need OCR before upload.");
-      if (text.length > 150000) throw new Error("Document text exceeds 150,000 characters; split into smaller documents.");
-      setTextContent(text);
+      setTextContent("");
       setOriginalFile(file);
       if (!title) setTitle(file.name.replace(/\.[^.]+$/, ""));
       setSourceType(ext as "txt" | "md" | "pdf" | "docx");
@@ -247,7 +225,6 @@ export default function KnowledgePage() {
       setDescription(doc.description || "");
       setSourceReference(doc.source_reference || "");
       setAudience(doc.audience as "public" | "staff" | "admin");
-      const type = doc.source_type;
       setSourceType("manual");
       setOriginalFile(null);
       setTextContent(doc.text);
@@ -300,7 +277,7 @@ export default function KnowledgePage() {
       setUploadError("Add an official source and confirm that the FAQ is verified and contains no resident personal information.");
       return;
     }
-    if (!title.trim() || !textContent.trim()) {
+    if (!title.trim() || (!originalFile && !textContent.trim())) {
       setUploadError("Please provide a title and document content.");
       return;
     }
@@ -532,13 +509,15 @@ export default function KnowledgePage() {
                   />
                 </div>
 
-                {fileReading && <p role="status" className="text-sm text-blue-600">Extracting document text…</p>}
+                {fileReading && <p role="status" className="text-sm text-blue-600">Checking file…</p>}
+                {originalFile && <p role="status" className="text-sm text-blue-700">Original file selected. The server will extract and validate its content; no manual text is required.</p>}
                 <div>
                   <label className="text-xs font-semibold text-gray-600 mb-1 block">
                     Or paste content directly *
                   </label>
                   <textarea
                     value={textContent}
+                    readOnly={Boolean(originalFile)}
                     onChange={(e) => setTextContent(e.target.value)}
                     rows={8}
                     placeholder="Paste your barangay policy text here..."
