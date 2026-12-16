@@ -75,31 +75,20 @@ export async function middleware(request: NextRequest) {
       }
     }
     if (user) {
+      // Resolve the database role in one request. Keep the same fail-closed
+      // behavior and never use mutable authentication metadata for authorization.
       const { data: userData, error: userError } = await supabase
         .from("users")
-        .select("role_id")
+        .select("role_id, role:roles(name)")
         .eq("id", user.id)
         .maybeSingle();
-      if (userError) {
+      if (userError || !userData?.role_id) {
         roleLookupFailed = true;
-        console.warn("[Admin Middleware] Could not load user role ID:", userError.message);
-      } else if (userData?.role_id) {
-        const { data: roleData, error: roleError } = await supabase
-          .from("roles")
-          .select("name")
-          .eq("id", userData.role_id)
-          .maybeSingle();
-        if (roleError) {
-          roleLookupFailed = true;
-          console.warn("[Admin Middleware] Could not resolve role name:", roleError.message);
-        } else {
-          userRole = roleData?.name ?? null;
-          roleLookupFailed = !userRole;
-        }
+        if (userError) console.warn("[Admin Middleware] Could not load user role:", userError.message);
       } else {
-        // A missing identity row is not authorization. Keep the session for
-        // recovery, but never trust mutable or stale metadata for admin access.
-        roleLookupFailed = true;
+        const role = Array.isArray(userData.role) ? userData.role[0] : userData.role;
+        userRole = typeof role?.name === "string" ? role.name : null;
+        roleLookupFailed = !userRole;
       }
     }
   } catch (err) {
