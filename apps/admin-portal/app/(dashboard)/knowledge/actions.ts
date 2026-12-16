@@ -284,6 +284,52 @@ async function tryReviewedUploadPublication(access: Awaited<ReturnType<typeof au
   return publishError.message.includes("Indexing is incomplete")?"pending_index":"review_required";
 }
 
+export async function createOriginalPdfUpload(input: DraftInput) {
+  const access = await authorize("canCreate");
+  await requireKnowledgeMigration(access);
+  if (!input || input.sourceType !== "pdf" || !["public","staff","admin"].includes(input.audience) ||
+      typeof input.title !== "string" || !input.title.trim() || input.title.length > 180 ||
+      typeof input.text !== "string" || !input.text.trim() || input.text.length > 150000 ||
+      input.audience === "admin" && !access.canReadAdmin || input.revisionOf) {
+    throw new Error("Invalid original PDF draft.");
+  }
+  const {data:doc,error} = await access.admin.from("knowledge_docs").insert({
+    title:input.title.trim(),source_type:"pdf",audience:input.audience,status:"draft",
+    uploaded_by:access.user.id,description:input.description?.trim().slice(0,2000)||null,
+    source_reference:input.sourceReference?.trim().slice(0,1000)||null
+  }).select("id").single();
+  if(error || !doc) throw new Error("Could not create PDF draft.");
+  const {data,error:storageError}=await access.admin.storage.from("knowledge-originals").createSignedUploadUrl(doc.id+"/original.pdf",{upsert:false});
+  if(storageError || !data) throw new Error("Original PDF storage is unavailable. Draft remains unpublished.");
+  return {id:doc.id,path:data.path,token:data.token};
+}
+
+export async function finalizeOriginalPdfUpload(id:string,text:string) {
+  const access=await authorize("canCreate");
+  const doc=await readDoc(access,id);
+  const {data:owner,error:ownerError}=await access.admin.from("knowledge_docs").select("uploaded_by").eq("id",id).single();
+  if(ownerError || owner?.uploaded_by!==access.user.id || doc.status!=="draft" || doc.source_type!=="pdf")
+    throw new Error("PDF draft not permitted.");
+  if(typeof text!=="string" || !text.trim() || text.length>150000) throw new Error("Invalid extracted text.");
+  const {data:file,error}=await access.admin.storage.from("knowledge-originals").download(id+"/original.pdf");
+  if(error || !file) throw new Error("Original PDF upload is missing.");
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  if(bytes.length<8 || bytes.length>10*1024*1024 || String.fromCharCode(...bytes.slice(0,5))!=="%PDF-")
+    throw new Error("Original file is not a valid PDF.");
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+  const base=(process.env.API_BASE_URL||process.env.NEXT_PUBLIC_API_BASE_URL||"").replace(/\/+$/,"");
+  if(!base || (process.env.NODE_ENV==="production" && !base.startsWith("https://"))) throw new Error("Indexing service is not configured.");
+  const {data:{session}}=await access.session.auth.getSession();
+  if(!session?.access_token) throw new Error("Sign in again.");
+  const response=await fetch(base+"/api/v1/ingest",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session.access_token},
+    body:JSON.stringify({doc_id:id,text:text.trim(),metadata:{title:doc.title,source_type:"pdf",audience:doc.audience,original_sha256:digest}}),
+    signal:AbortSignal.timeout(45000),cache:"no-store"});
+  if(!response.ok) throw new Error("Indexing failed. Original PDF remains in the unpublished draft.");
+  const result=await response.json();
+  if(!Number.isInteger(result.chunks_created)||result.chunks_created<1) throw new Error("No indexed text returned.");
+  return {id,chunksCreated:result.chunks_created as number,publication:"review_required" as const};
+}
+
 export async function readOriginalKnowledgePdf(id: string) {
   const access = await authorize("canView");
   await readDoc(access, id, true);
