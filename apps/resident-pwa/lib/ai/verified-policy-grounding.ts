@@ -60,8 +60,12 @@ function republicActNumbers(value: string): string[] {
   return [...new Set(Array.from(value.matchAll(/\b(?:r\s*\.?\s*a\s*\.?|republic\s+act)\s*(?:no\.?\s*)?(\d{3,6})\b/gi), match => match[1]))];
 }
 
+export function ordinanceNumbers(message: string): string[] {
+  return [...new Set(Array.from(message.matchAll(/\b(\d{4})\s*[-–—]\s*(\d{4})\b/g), m => m[1]+"-"+m[2]))];
+}
+
 export function isPolicyQuestion(message: string): boolean {
-  return republicActNumbers(message).length > 0 || /(?:^|[^a-z])(?:polic(?:y|ies|ys)|polisiya|ordinance|ordinances|ordinansa|ordinansiya|patakaran|batas|balaod|lagda|curfew|multa|fine|penalty|penalties|noise|karaoke|regulation|regulasyon|zoning|sanitation|solid waste|basura|garbage|smoking|traffic rule|resolution|reklamo|magreklamo|sumbong|kapitbahay|away|gulo|pananakit|nananakit|sinasaktan|sinaktan|binubugbog|bugbog|saktan|pananakot|pinagbabantaan|abuso|abuse|harass(?:ment)?|bastos|threat|banta|marital|asawa|protection order|evacuation|bagyo|baha|disaster|data privacy|jobseeker|job seeker|first time job|senior citizen|pwd|child abuse|bata|bullying|diskriminasyon|discrimination|labor rights)(?:$|[^a-z])/i.test(message);
+  return ordinanceNumbers(message).length > 0 || republicActNumbers(message).length > 0 || /(?:^|[^a-z])(?:polic(?:y|ies|ys)|polisiya|ordinance|ordinances|ordinansa|ordinansiya|patakaran|batas|balaod|lagda|curfew|multa|fine|penalty|penalties|noise|karaoke|regulation|regulasyon|zoning|sanitation|solid waste|basura|garbage|smoking|traffic rule|resolution|reklamo|magreklamo|sumbong|kapitbahay|away|gulo|pananakit|nananakit|sinasaktan|sinaktan|binubugbog|bugbog|saktan|pananakot|pinagbabantaan|abuso|abuse|harass(?:ment)?|bastos|threat|banta|marital|asawa|protection order|evacuation|bagyo|baha|disaster|data privacy|jobseeker|job seeker|first time job|senior citizen|pwd|child abuse|bata|bullying|diskriminasyon|discrimination|labor rights)(?:$|[^a-z])/i.test(message);
 }
 
 function isPersonalSafetyDisclosure(message: string): boolean {
@@ -263,6 +267,39 @@ export async function getVerifiedPolicyAnswer(
     }
   }
 
+  const requestedOrdinances = ordinanceNumbers(message);
+  // Exact numbered ordinances are independent of overlapping words or service names.
+  // Prefer the reviewed city-code source over duplicate local summaries.
+  if (requestedOrdinances.length && !isPersonalSafetyDisclosure(message)) {
+    const matches = requestedOrdinances.slice(0,5).map(number => ({
+      number,
+      item: items.filter(i => ordinanceNumbers(i.title).includes(number) ||
+        ordinanceNumbers(i.citation.split(" — ")[0]).includes(number))
+        .sort((a,b) => Number(b.citation.startsWith("Butuan City code index:")) -
+          Number(a.citation.startsWith("Butuan City code index:")))[0],
+    }));
+    const answers = matches.map(({number,item}) => {
+      if (!item) return language === "ceb" ? "Walay verified nga reference para sa Ordinance " + number + "." :
+        language === "tgl" ? "Walang verified na sanggunian para sa Ordinance " + number + "." :
+        "No verified reference for Ordinance " + number + ".";
+      const summary = item.body.replace(/^\s*(?:[A-Z ]+SUMMARY\s*[—–-]\s*NOT THE ORIGINAL SIGNED FULL TEXT\.)\s*/,"");
+      const sentences = summary.match(/[^.!?]+(?:[.!?](?=\s|$)|$)/g) ?? [];
+      let brief = "";
+      for (const sentence of sentences) {
+        const next = (brief + " " + sentence.trim()).trim();
+        if (next.length > 480 || /^(?:CITYWIDE JURISDICTION|Issuing authority|Verified public citation|REVIEW REQUIREMENT)/i.test(sentence.trim())) break;
+        brief = next;
+        if (brief.length >= 170) break;
+      }
+      const caution = language === "ceb" ? "Kini nga reference dili kapuli sa orihinal nga pinirmahang ordinansa. Tan-awa ang opisyal nga kopya para sa eksaktong probisyon." :
+        language === "tgl" ? "Hindi ito kapalit ng orihinal na pirmadong ordinansa. Tingnan ang opisyal na kopya para sa eksaktong probisyon." :
+        "Consult the original signed ordinance for exact provisions.";
+      return item.title + (brief ? "\n" + brief : "") + "\n" + caution;
+    });
+    return { answer: answers.join("\n\n"), citations: matches.flatMap(({item})=>item?[item.citation]:[]),
+      context_used: matches.some(({item})=>!!item), flagged: matches.some(({item})=>!item) };
+  }
+
   const requestedActs = republicActNumbers(message);
   // Explicit act numbers must match the verified national-law title exactly.
   // Do not substitute another law or unrelated document-service entries.
@@ -365,8 +402,9 @@ export async function getVerifiedPolicyAnswer(
     relevance: terms.filter(term => item.searchable.toLowerCase().includes(term)).length,
   })).filter(entry => !terms.length || entry.relevance > 0)
     .sort((a, b) => b.relevance - a.relevance);
-  const chosen = ranked.slice(0, terms.length ? 4 : 5).map(entry => entry.item);
-  const serviceMatches = Array.isArray(services) ? relevantServices(services, terms) : [];
+  const chosen = ranked.slice(0, 2).map(entry => entry.item);
+  const serviceMatches = isServiceInformationQuestion(message) && Array.isArray(services)
+    ? relevantServices(services, terms).filter(service=>terms.some(term=>safeText(service.name).toLowerCase().includes(term))) : [];
   if (isPersonalSafetyDisclosure(message) && chosen.length) {
     const relevant = chosen[0];
     // Safety-first natural language, followed by content from a published
@@ -391,7 +429,7 @@ export async function getVerifiedPolicyAnswer(
   }
 
   const citations = chosen.map(item => item.citation);
-  const text = chosen.map(item => excerpt(item.body, terms, 650)).join("\n\n");
+  const text = chosen.map(item => excerpt(item.body, terms, 350)).join("\n\n");
   const noPolicy = official.error || barangay.error
     ? (language === "en"
       ? "The policy registry cannot be fully checked right now. I cannot confirm a local ordinance; please verify with barangay staff."

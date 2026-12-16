@@ -17,6 +17,7 @@ type MemoryRead = {
   turns: StoredTurn[];
   remembersOtherChats: boolean;
   context: string;
+  currentTurns?: StoredTurn[];
 };
 
 export function isChatMemoryQuestion(message: string): boolean {
@@ -77,7 +78,7 @@ export async function getResidentChatMemory(
     return (row.sender === "user" ? "Resident" : "Ate Sora") + ": " + text;
   }).join("\n").slice(-6900);
 
-  return { turns: combined, remembersOtherChats: remember, context };
+  return { turns: combined, remembersOtherChats: remember, context, currentTurns: recentRows };
 }
 
 export function buildSavedConversationRecall(
@@ -107,4 +108,18 @@ export function buildSavedConversationRecall(
   return intro + "\n\n" + userTurns.map(turn =>
     "• “" + turn.message.trim().replace(/\s+/g, " ").slice(0, 180) + "”"
   ).join("\n") + "\n\n" + outro;
+}
+
+/** Resolve only a short anaphoric question using the nearest prior user turn in this same session. */
+export function resolvePolicyFollowup(message: string, turns: StoredTurn[] = []): string | null {
+  const normalized = message.trim().toLowerCase().replace(/[?!.,]+$/g, "").trim();
+  if (!/^(?:unsay naa ana|unsa(?:y)? pasabot ana|unsa man na|unsa na|unsa pa|ano(?:ng)? (?:ibig sabihin niyan|laman niyan|meron diyan|meron doon|ibig sabihin noon)|what(?: is| does that mean| about it| is in it)|tell me more|explain that|what else)$/.test(normalized)) return null;
+  for (const turn of [...turns].reverse()) {
+    if (turn.sender !== "user") continue;
+    const prior = turn.message.trim().toLowerCase().replace(/[?!.,]+$/g, "").trim();
+    if (prior === normalized) continue;
+    const numbers = [...new Set(Array.from(turn.message.matchAll(/\b(\d{4})\s*[-–—]\s*(\d{4})\b/g), match=>match[1]+"-"+match[2]))];
+    return numbers.length === 1 && /\bbutuan\b/i.test(turn.message) && !/\bquezon\b/i.test(turn.message) && /ordinance|ordinansa|ordinansiya/i.test(turn.message) ? "Explain Butuan Ordinance " + numbers[0] : null;
+  }
+  return null;
 }
