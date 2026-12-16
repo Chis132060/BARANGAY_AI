@@ -6,7 +6,7 @@ create schema storage;
 create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
 create table storage.objects(id uuid primary key,bucket_id text);
 alter table storage.objects enable row level security;
-create table public.knowledge_docs(id uuid primary key,source_type text check(source_type in ('pdf','txt','md','docx','manual')),status text not null,extracted_text text,source_reference text);
+create table public.knowledge_docs(id uuid primary key,source_type text check(source_type in ('pdf','txt','md','docx','manual')),status text not null,extracted_text text,source_reference text,uploaded_by uuid,audience text,revision_of uuid);
 create table public.knowledge_chunks(id uuid primary key default gen_random_uuid(),doc_id uuid,chunk_index int,content text,metadata jsonb,publication_status text);
 -- A minimal equivalent fixture for the pre-existing atomic draft RPC.
 create function public.store_knowledge_draft(p_doc_id uuid,p_text text,p_chunks jsonb) returns integer language plpgsql as $$
@@ -55,3 +55,20 @@ begin
  update public.knowledge_docs set status='active' where id=id3;
 end;$$;
 select 'PASS: original migrations, idempotence, checksum, duplicate and publication guard' as evidence;
+
+do $$
+declare d uuid:=gen_random_uuid(); a uuid:=gen_random_uuid(); h text:=repeat('c',64); j public.knowledge_processing_jobs%rowtype;
+begin
+ insert into public.knowledge_docs(id,source_type,status,original_required,uploaded_by,audience,source_reference) values(d,'pdf','draft',true,a,'public','https://example.gov.ph/sample.pdf');
+ insert into public.knowledge_original_files(doc_id,sha256,size_bytes) values(d,h,50);
+ if public.enqueue_knowledge_original(d,a,h,true)<>'queued' then raise exception 'queue failed'; end if;
+ perform public.enqueue_knowledge_original(d,a,h,true);
+ select * into j from public.claim_knowledge_original();
+ if j.doc_id is distinct from d or j.reviewed_by is distinct from a or j.lease_token is null then raise exception 'claim failed'; end if;
+ if exists(select 1 from public.claim_knowledge_original()) then raise exception 'duplicate claim'; end if;
+ update public.knowledge_processing_jobs set lease_until=now()-interval '1 minute' where doc_id=d;
+ select * into j from public.claim_knowledge_original();
+ if j.doc_id is distinct from d or j.failures<>1 then raise exception 'stale recovery failed'; end if;
+ if has_function_privilege('authenticated','public.claim_knowledge_original()','EXECUTE') then raise exception 'worker privilege leaked'; end if;
+end;$$;
+select 'PASS: durable enqueue, exclusive lease, stale recovery' as evidence;

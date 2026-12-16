@@ -23,6 +23,8 @@ def process_pending():
     from services.ai.embeddings import embedding_manager
     from services.ai.embeddings.queue import EmbeddingQueue
     EmbeddingQueue(embedding_manager).process_queue(max_batches=1)
+    from services.ingestion.original_job_worker import process_original_job
+    process_original_job()
 
 async def run_worker(stop,process=process_pending,interval=None):
     delay=poll_seconds() if interval is None else max(0.01,interval)

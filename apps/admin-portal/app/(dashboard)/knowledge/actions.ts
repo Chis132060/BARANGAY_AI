@@ -129,8 +129,16 @@ export async function listKnowledgeDocuments() {
       states.push(...(status ?? []));
     }
   }
-  // Do not return extracted_text in the listing.
-  return {migrationReady, documents:docs.map(({extracted_text: _text,...doc}) => ({...doc,index:migrationReady ? states.find(s=>s.doc_id===doc.id) ?? null : null}))};
+  const jobs: Array<{doc_id:string;state:string;error_code:string|null}> = [];
+  if (migrationReady) {
+    for(let i=0;i<docs.length;i+=50) {
+      const {data,error}=await access.admin.from("knowledge_processing_jobs").select("doc_id,state,error_code").in("doc_id",docs.slice(i,i+50).map(d=>d.id));
+      if(error) { if(["42P01","PGRST205"].includes(error.code)) break; throw new Error("Processing status unavailable."); }
+      jobs.push(...(data??[]));
+    }
+  }
+  // Do not return extracted_text, reviewer identity or internal job leases.
+  return {migrationReady, documents:docs.map(({extracted_text: _text,...doc}) => ({...doc,index:migrationReady ? states.find(s=>s.doc_id===doc.id) ?? null : null,processing:jobs.find(j=>j.doc_id===doc.id)??null}))};
 }
 
 export async function viewKnowledgeDocument(id: string) {
@@ -333,25 +341,14 @@ export async function finalizeOriginalFileUpload(id:string,text:string,filename:
   if(!base || (process.env.NODE_ENV==="production" && !base.startsWith("https://"))) throw new Error("Indexing service is not configured.");
   const {data:{session}}=await access.session.auth.getSession();
   if(!session?.access_token) throw new Error("Sign in again.");
-  const response=await fetch(base+"/api/v1/ingest",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session.access_token},
-    body:JSON.stringify({doc_id:id,text:decoded?.trim() ?? "",metadata:{title:doc.title,source_type:doc.source_type,audience:doc.audience,original_sha256:digest}}),
-    signal:AbortSignal.timeout(45000),cache:"no-store"});
-  if(!response.ok) throw new Error("Indexing failed. Original file remains in the unpublished draft.");
+  const response=await fetch(base+"/api/v1/ingest/original/queue",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session.access_token},
+    body:JSON.stringify({doc_id:id,original_sha256:digest,reviewed:autoPublishReviewed===true}),
+    signal:AbortSignal.timeout(15000),cache:"no-store",redirect:"error"});
+  if(!response.ok) throw new Error("Original stored, but processing could not be queued. Draft remains unpublished.");
   const result=await response.json();
-  if(!Number.isInteger(result.chunks_created)||result.chunks_created<1) throw new Error("No indexed text returned.");
-  let publication:"active"|"pending_index"|"review_required"="review_required";
-  // File integrity alone is not evidence of legal authenticity.
-  const indexedDoc=await readDoc(access,id);
-  if(!indexedDoc.extracted_text) throw new Error("Indexed original content was not confirmed.");
-  const approval=await prepareUploadPublication(access,{
-    title:doc.title,text:indexedDoc.extracted_text,audience:doc.audience,sourceType:doc.source_type as SourceType,
-    revisionOf:doc.revision_of||undefined,autoPublishReviewed:autoPublishReviewed===true,
-  },doc.title,indexedDoc.extracted_text,doc.source_reference||"");
-  if(approval) {
-    try {if(await rememberUploadPublication(access,id,approval)) publication=await tryReviewedUploadPublication(access,id);}
-    catch {console.warn("Original upload retained for review.");}
-  }
-  return {id,chunksCreated:result.chunks_created as number,publication};
+  if(!["queued","processing","indexing","review_required","active","failed"].includes(result.status)) throw new Error("Processing state could not be confirmed.");
+  return {id,chunksCreated:0,publication:result.status==="active"?"active" as const:result.status==="review_required"||result.status==="failed"?"review_required" as const:"processing" as const};
+
 }
 
 export async function readOriginalKnowledgeFile(id: string) {

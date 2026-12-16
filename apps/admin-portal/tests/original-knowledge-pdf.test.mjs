@@ -26,12 +26,15 @@ test("category filtering is combined with status and search",()=>{
  assert.match(p,/knowledgeCategory\(doc.title\) === categoryFilter/);
 });
 
-test("original PDF activation uses the existing authorized review and index gate",()=>{
+test("original activation is durable, rechecks reviewer, and uses the database gate",()=>{
  const a=read("../app/(dashboard)/knowledge/actions.ts").split("export async function finalizeOriginalFileUpload")[1].split("export async function readOriginalKnowledgeFile")[0];
- assert.match(a,/prepareUploadPublication/);
- assert.match(a,/rememberUploadPublication/);
- assert.match(a,/tryReviewedUploadPublication/);
- assert.ok(a.indexOf("inspectOriginalFile")<a.indexOf("prepareUploadPublication"));
+ assert.match(a,/\/api\/v1\/ingest\/original\/queue/);
+ assert.ok(a.indexOf("inspectOriginalFile")<a.indexOf("/api/v1/ingest/original/queue"));
+ const worker=read("../../api/services/ingestion/original_job_worker.py");
+ assert.match(worker,/require_document_manager\(reviewer,"approve"\)/);
+ assert.match(worker,/if not ready\(index\)/);
+ assert.match(worker,/rpc\("set_knowledge_publication"/);
+ assert.match(worker,/if evidence.get\("warnings"\)/);
 });
 
 test("file selection does not require browser text or reject image-only PDFs",()=>{
@@ -40,5 +43,5 @@ test("file selection does not require browser text or reject image-only PDFs",()
  assert.doesNotMatch(file,/getTextContent|extractRawText|No readable text found/);
  assert.match(p,/!title.trim\(\) \|\| \(!originalFile && !textContent.trim\(\)\)/);
  const a=read("../app/(dashboard)/knowledge/actions.ts");
- assert.match(a,/text:decoded\?\.trim\(\) \?\? ""/);
+ assert.match(a,/original_sha256:digest,reviewed:autoPublishReviewed===true/);
 });

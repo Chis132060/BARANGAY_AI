@@ -20,6 +20,7 @@ interface KnowledgeDoc {
   status: "active" | "draft" | "archived";
   created_at: string;
   chunk_count?: number;
+  processing?: {state:string;error_code:string|null} | null;
   index?: {total_chunks:number;indexed_chunks:number;pending_jobs:number;failed_jobs:number;approved_chunks:number} | null;
 }
 
@@ -143,6 +144,8 @@ export default function KnowledgePage() {
     loadDocs();
     loadAuditLogs();
   }, [loadDocs, loadAuditLogs]);
+  const processingPending=docs.some(d=>d.processing && ["queued","processing","indexing"].includes(d.processing.state));
+  useEffect(()=>{if(!processingPending || activeTab!=="docs") return; const timer=window.setInterval(()=>{void loadDocs();},15000); return ()=>window.clearInterval(timer);},[processingPending,activeTab,loadDocs]);
 
   // Poll only when the audit tab is visible. No new database grants.
   useEffect(() => {
@@ -284,7 +287,7 @@ export default function KnowledgePage() {
     setUploading(true);
     try {
       const input = { title, audience, sourceType: originalFile ? sourceType : "manual" as const, text: textContent, revisionOf, description, sourceReference, autoPublishReviewed: !auditDraft && autoPublishReviewed };
-      let result: Awaited<ReturnType<typeof saveKnowledgeDraft>>;
+      let result: Awaited<ReturnType<typeof saveKnowledgeDraft>> | Awaited<ReturnType<typeof finalizeOriginalFileUpload>>;
       if (originalFile) {
         const draft = await createOriginalFileUpload(input,originalFile.name);
         const {error} = await supabase.storage.from("knowledge-originals").uploadToSignedUrl(draft.path,draft.token,originalFile,{contentType:draft.mime});
@@ -294,6 +297,7 @@ export default function KnowledgePage() {
         result = await saveKnowledgeDraft(input);
       }
       setUploadSuccess(result.publication==="active" ? "Verified upload activated — available to Ate Sora's resident knowledge search." :
+        result.publication==="processing" ? "Original stored and queued for background extraction and indexing. You may leave this page." :
         result.publication==="pending_index" ? "Source review saved. Indexing is incomplete; re-indexing will retry automatic activation." :
         `Stored — ${result.chunksCreated} text chunks. Approval or source review is still required.` +
         (revisionOf ? " The original remains unchanged until the indexed revision is approved." : ""));
@@ -597,6 +601,7 @@ export default function KnowledgePage() {
                             {new Date(doc.created_at).toLocaleDateString()}
                           </span>
                         </div>
+                        {doc.processing && <div role="status" className="mt-2 text-xs text-blue-700">Processing: {doc.processing.state.replaceAll("_"," ")}{doc.processing.error_code ? " · "+doc.processing.error_code.replaceAll("_"," ").toLowerCase() : ""}</div>}
                         {doc.index && <div className="mt-2 text-xs text-gray-600" role="status">
                           {doc.index.indexed_chunks}/{doc.index.total_chunks} chunks indexed
                           {doc.index.failed_jobs > 0 ? " · Failed — retry" : doc.index.pending_jobs > 0 ? " · Pending / processing" : doc.index.indexed_chunks < doc.index.total_chunks ? " · Index needed" : doc.index.total_chunks === 0 ? " · No stored text" : " · Indexed"}

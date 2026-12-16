@@ -93,7 +93,7 @@ def parse_advanced_pdf(data, structured_result=False):
         raise ValueError("Internal PDF processor configuration invalid.")
     # pypdf validates structure and physical page count without rejecting scans.
     reader=validate_pdf_structure(data)
-    with httpx.Client(timeout=15.0,follow_redirects=False,trust_env=False) as client:
+    with httpx.Client(timeout=160.0,follow_redirects=False,trust_env=False) as client:
         response=client.post(endpoint+"/api/v1/documents/upload",headers={"Authorization":"Bearer "+token},
             files={"file":("original.pdf",data,"application/pdf")})
         response.raise_for_status()
@@ -168,7 +168,7 @@ def extract_bounded_result(kind,data):
         raise ValueError("Unsupported or oversized original.")
     try:
         result=subprocess.run([sys.executable,str(Path(__file__).resolve()),kind],input=data,
-            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20,
+            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=175 if kind=="pdf" and os.environ.get("PDF_PROCESSOR_URL") else 20,
             env={"PATH":os.defpath,"PYTHONIOENCODING":"utf-8",**{name:os.environ[name] for name in ("PDF_PROCESSOR_URL","PDF_INTERNAL_TOKEN") if name in os.environ}},check=False)
         if result.returncode!=0:
             raise ValueError("Original extraction failed or requires OCR/security review.")
@@ -192,12 +192,12 @@ def canonical_result_for_draft(db,doc,request_text,claimed_hash=None):
         result=db.table("knowledge_original_files").select("sha256,size_bytes").eq("doc_id",doc["id"]).maybe_single().execute()
     except Exception as error:
         # Allow the previous schema only when no caller claims a stored original.
-        if not claimed_hash and getattr(error,"code",None) in {"42P01","PGRST205"}:
+        if not claimed_hash and not doc.get("original_required") and getattr(error,"code",None) in {"42P01","PGRST205"}:
             return {"text":clean(request_text),"engine":"legacy_text"}
         raise
     metadata=result.data if result else None
     if not metadata:
-        if claimed_hash:
+        if claimed_hash or doc.get("original_required"):
             raise ValueError("Original checksum metadata missing.")
         return {"text":clean(request_text),"engine":"legacy_text"}
     data=db.storage.from_("knowledge-originals").download(doc["id"]+"/original."+kind)

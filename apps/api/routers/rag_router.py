@@ -47,7 +47,7 @@ class ChatResponse(BaseModel):
 
 def knowledge_document(db, doc_id, actor_role):
     result = db.table("knowledge_docs").select(
-        "id,title,source_type,audience,status,uploaded_by,extracted_text"
+        "id,title,source_type,audience,status,uploaded_by,extracted_text,original_required"
     ).eq("id",doc_id).maybe_single().execute()
     doc = result.data
     if not doc or (doc.get("audience")=="admin" and actor_role not in {"Super Admin","Barangay Captain"}):
@@ -66,6 +66,35 @@ async def authorize_knowledge_import(authorization: Optional[str] = Header(defau
     if not host:
         raise HTTPException(status_code=503,detail="Knowledge import target not configured.")
     return {"actor_id":user["id"],"project_ref":host.split(".")[0]}
+
+class OriginalJobRequest(BaseModel):
+    doc_id: UUID
+    original_sha256: str = Field(...,pattern=r"^[a-f0-9]{64}$")
+    reviewed: bool = False
+
+@router.post("/ingest/original/queue",status_code=202)
+async def queue_original(request: OriginalJobRequest, authorization: Optional[str] = Header(default=None)):
+    user=await require_user(authorization)
+    role=require_document_manager(user["id"])
+    db=get_supabase_client()
+    doc=knowledge_document(db,str(request.doc_id),role)
+    if doc.get("status")!="draft" or str(doc.get("uploaded_by"))!=user["id"] or not doc.get("original_required"):
+        raise HTTPException(status_code=409,detail="Original draft not permitted.")
+    reviewed=False
+    if request.reviewed:
+        try:
+            require_document_manager(user["id"],"approve")
+            reviewed=True
+        except HTTPException as error:
+            if error.status_code!=403: raise
+    try:
+        state=db.rpc("enqueue_knowledge_original",{"p_doc_id":str(request.doc_id),"p_actor":user["id"],"p_sha256":request.original_sha256,"p_reviewed":reviewed}).execute().data
+        if state not in {"queued","processing","indexing","review_required","active","failed"}:
+            raise RuntimeError("Unexpected job state")
+        return {"status":state,"review_recorded":reviewed}
+    except Exception:
+        logger.warning("Original queue request failed")
+        raise HTTPException(status_code=409,detail="Could not queue original. Verify storage and draft state.")
 
 @router.post("/ingest")
 async def ingest_document(request: IngestRequest, authorization: Optional[str] = Header(default=None)):
