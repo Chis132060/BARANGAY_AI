@@ -44,6 +44,8 @@ function validateId(id: string) {
 }
 
 const LEGACY_PUBLIC_IDS = new Set(["03673466-832c-432d-85d5-e0a17b7cc627","078ada85-2dce-49ff-8a05-f8491d04e9be","0cefd7dd-6e0e-48da-bba1-3f25c51e137b","0fb6aa02-44db-4eb0-9bdd-b7e0df8db9a8","26ed3e47-d75e-4786-bed5-417bd432a43d","2abcc93a-634c-551c-b37a-b7a6c4ea2e03","2b5c702e-57ad-4893-a054-4233fe2c2c52","3aed956e-0641-454a-bf0f-1ff4b358681e","453bd742-d45d-499e-99ff-86e83ce1cc66","45c02b3e-02b3-491d-a80e-e5feafb483ac","4a6ee5de-39f2-45c2-ae74-e4ca5e02058f","4f3830e1-80ff-412b-8a3c-a21992d0c29a","7382f247-ab45-5089-9d4f-2ae6ab2aba1c","88277fa9-a8f1-4537-9d8b-c95d29365a72","ca1c668c-67b4-4364-b2ca-ac5d0b26ff11","d1c4ab22-8bb9-4d91-8037-af8559ccdbbd","dd59950f-5128-4e0b-b794-d29c4c357fc4"]);
+// Read-only recovery for 14 verified catalog references imported on 2026-12-16.
+const IMPORTED_CATALOG_ACTIVE: Record<string,string> = {"dfb80b49-8ab8-4f66-9548-af6356409464":"814e49a63eed73691a30344e10c48efb708a838aabfb09d67cae41d4854f6682","b3b221d9-cad5-42d5-8ad7-adcc428f2081":"c82f6e4ad3d1f4daf8eed515bb7ac9025229393f8e9e9e63b4404f6130a84c65","fedc9482-6a36-4826-a443-0a2e7b49a0bf":"a789b4f2e9912689cdc8d48beeaca2957a4494e63f442ea8124adab44036ed13","7ac1053d-8e22-4372-8688-ccd7196812ef":"e4b0130cc08f48def041d60d63cf15bfc65dce6c98a6f47af8d2bc8df7ce208c","5394d13a-b998-4ce3-8d7a-4178b2e78f45":"3d2d554fb797d0eefeb9db04be1528b645a7ba3475324cd40d790dcf9c95a143","3c7b62b3-175f-45af-8d6f-958e26e55a4d":"1ecf27948f3cd0f531a1d6695f9aa0823719fd7bc859b3471482c024ecceb199","8a4847f2-810d-40b8-bf59-d47473e97295":"0b1643f9074cbec83965dbd64e66cf2285d24d948bcfa2cf2d83ad5d8981ee95","b15fd74a-4b15-47e2-93e6-6cb2593b38dd":"a479d84d93c11d0918ce97975ae0f2820ddce19ca4b6173a588c479c2e8b6be5","fc959bfd-4aeb-4165-83b6-7180cd3fa4bb":"48080f463145fe092c233c6cb3544ebf5f2ddb866c9b3cafb62e0a07a14a008c","213f9d4d-59b3-4aca-88e1-a4d62ed202df":"9f2146cfcf6f940f0af78fa02a9c05053fafd36b8d7ee084084446130d7f513c","337e9f6d-5039-4b89-a491-6cd2c692b765":"9a1747acac2e643216033581f7c689f12267a6e856750baac8a3e395e80cc6a4","a5bb7d0f-7ba1-446d-938e-914c1e5d5518":"bf9c2b71b714a6885c8e5713f5916c06ea008b9282b3ceab87fb4d9fe444fcc2","235366fc-b281-4750-984f-2ee8d722cafe":"40fa0a1227be4a3c2cb0cc2442cf2d731b3f3a275b5d62a4528594dd7b5210db","e13afe38-953e-4fc6-9cdf-8357d93c06bb":"a12b8083da5c64b07b5dfd50c4369bd50fdad6587e6aef72717a044e2a61799a"};
 const LEGACY_FIELDS = "id,title,source_type,audience,status,created_at";
 const MODERN_FIELDS = "id,title,source_type,audience,status,created_at,description,source_reference,revision_of,extracted_text";
 type LegacyKnowledgeRow = {id:string;title:string;source_type:string;audience:Audience;status:string;created_at:string};
@@ -137,13 +139,26 @@ export async function viewKnowledgeDocument(id: string) {
   let doc: KnowledgeRow;
   let access: Awaited<ReturnType<typeof authorize>>;
   if (missingKnowledgeSchema(probe.error)) {
-    const legacy = await actor.session.from("knowledge_docs").select(LEGACY_FIELDS).eq("id",id).maybeSingle();
-    const row = legacy.data as unknown as LegacyKnowledgeRow | null;
+    const legacy = await actor.session.from("knowledge_docs").select(LEGACY_FIELDS + ",file_url").eq("id",id).maybeSingle();
+    const row = legacy.data as unknown as (LegacyKnowledgeRow & {file_url?:string|null}) | null;
     if (legacy.error || !row || !["public","staff","admin"].includes(row.audience) || (row.audience === "admin" && !actor.canReadAdmin)) {
       console.warn("Knowledge view denied", {stage:"legacy-metadata",code:legacy.error?.code?.match(/^[A-Z0-9_]{1,20}$/)?.[0] ?? "not-found"});
       throw new Error("Document not found or not permitted.");
     }
     doc = {...row,description:null,source_reference:null,revision_of:null,extracted_text:null};
+    // Staff authorization has already succeeded. Read only an active public
+    // document whose current catalog reference exactly matches its imported hash.
+    if (Object.hasOwn(IMPORTED_CATALOG_ACTIVE,id)) {
+      if (doc.audience !== "public" || doc.status !== "active" || !row.file_url) throw new Error("Document not found or not permitted.");
+      const {data:source,error} = await actor.session.from("verified_legal_sources")
+        .select("title,summary,source_url,status,verified_at").eq("title",doc.title)
+        .eq("source_url",row.file_url).eq("status","Published").not("verified_at","is",null).maybeSingle();
+      if (error || !source || source.title !== doc.title || source.source_url !== row.file_url ||
+          source.status !== "Published" || !source.verified_at || typeof source.summary !== "string") throw new Error("The indexed document text could not be loaded.");
+      const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(source.summary))),b=>b.toString(16).padStart(2,"0")).join("");
+      if (hash !== IMPORTED_CATALOG_ACTIVE[id]) throw new Error("The indexed document text could not be loaded.");
+      return assembleKnowledgeDocument({...doc,source_reference:source.source_url},[{chunk_index:0,content:source.summary}]);
+    }
     // Bounded compatibility only for frozen public references. The reader
     // independently verifies the authenticated user and the current document.
     if (doc.audience === "public" && doc.status === "active" && LEGACY_PUBLIC_IDS.has(id)) {
