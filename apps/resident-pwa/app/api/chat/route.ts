@@ -3,7 +3,7 @@ import { getUrgentSafetyReply } from "@/lib/ai/urgent-safety";
 import { createClient } from "@/lib/supabase/server";
 import { runSoraAgent } from "@/lib/ai/sora-agent";
 import { matchServiceFaq, buildServiceFaqAnswer, buildServiceFaqUnavailable } from "@/lib/ai/verified-service-faq";
-import { isPolicyQuestion, getVerifiedPolicyAnswer, isServiceInformationQuestion, getVerifiedServiceAnswer, normalizePolicyQuestion, isExplicitOrdinanceQuestion, publicPolicyAuditQuestion } from "@/lib/ai/verified-policy-grounding";
+import { isPolicyQuestion, getVerifiedPolicyAnswer, isServiceInformationQuestion, getVerifiedServiceAnswer, normalizePolicyQuestion, isExplicitOrdinanceQuestion, hasExactLegalReference, publicPolicyAuditQuestion } from "@/lib/ai/verified-policy-grounding";
 import { getVerifiedResidentConcernAnswer, getOfflineConversationReply, isWelfareSupportQuestion } from "@/lib/ai/resident-concern-grounding";
 import { getResidentChatMemory, isChatMemoryQuestion, buildSavedConversationRecall, resolvePolicyFollowup } from "@/lib/ai/sora-chat-memory";
 
@@ -139,7 +139,7 @@ export async function POST(request: NextRequest) {
   // external API call, embedding generation, or LLM-based query normalization.
   // Do not accept catalog entries as authority for fees, eligibility, or hours.
   const faq = matchServiceFaq(message);
-  if (faq && !isExplicitOrdinanceQuestion(message)) {
+  if (faq && !isExplicitOrdinanceQuestion(message) && !hasExactLegalReference(message)) {
     let catalogVerified = false;
     try {
       const { data, error } = await supabase
