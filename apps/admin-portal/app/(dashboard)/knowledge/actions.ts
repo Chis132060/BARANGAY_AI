@@ -3,6 +3,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkUserPermission } from "../administration/rbac-actions";
+import { inspectOriginalPdf } from "@/lib/knowledge-original-pdf.mjs";
 
 type Audience = "public" | "staff" | "admin";
 type SourceType = "txt" | "md" | "manual" | "pdf" | "docx";
@@ -314,9 +315,15 @@ export async function finalizeOriginalPdfUpload(id:string,text:string) {
   const {data:file,error}=await access.admin.storage.from("knowledge-originals").download(id+"/original.pdf");
   if(error || !file) throw new Error("Original PDF upload is missing.");
   const bytes=new Uint8Array(await file.arrayBuffer());
-  if(bytes.length<8 || bytes.length>10*1024*1024 || String.fromCharCode(...bytes.slice(0,5))!=="%PDF-")
-    throw new Error("Original file is not a valid PDF.");
-  const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
+  const {sha256:digest,size}=inspectOriginalPdf(bytes);
+  const stored=await access.admin.from("knowledge_original_files").select("sha256,size_bytes").eq("doc_id",id).maybeSingle();
+  if(stored.error) throw new Error("Original PDF metadata storage is unavailable.");
+  if(stored.data) {
+    if(stored.data.sha256!==digest || stored.data.size_bytes!==size) throw new Error("Original PDF integrity mismatch.");
+  } else {
+    const recorded=await access.admin.from("knowledge_original_files").insert({doc_id:id,sha256:digest,size_bytes:size});
+    if(recorded.error) throw new Error("Could not record original PDF integrity; draft remains unpublished.");
+  }
   const base=(process.env.API_BASE_URL||process.env.NEXT_PUBLIC_API_BASE_URL||"").replace(/\/+$/,"");
   if(!base || (process.env.NODE_ENV==="production" && !base.startsWith("https://"))) throw new Error("Indexing service is not configured.");
   const {data:{session}}=await access.session.auth.getSession();
@@ -336,8 +343,11 @@ export async function readOriginalKnowledgePdf(id: string) {
   const {data,error} = await access.admin.storage.from("knowledge-originals").download(id + "/original.pdf");
   if (error || !data) return null;
   const bytes = new Uint8Array(await data.arrayBuffer());
-  if (bytes.length > 10 * 1024 * 1024 || String.fromCharCode(...bytes.slice(0,5)) !== "%PDF-") throw new Error("Stored original PDF failed validation.");
-  return data;
+  const actual=inspectOriginalPdf(bytes);
+  const {data:expected,error:metadataError}=await access.admin.from("knowledge_original_files").select("sha256,size_bytes").eq("doc_id",id).maybeSingle();
+  if(metadataError || !expected || expected.sha256!==actual.sha256 || expected.size_bytes!==actual.size)
+    throw new Error("Stored original PDF failed integrity verification.");
+  return {file:data,sha256:actual.sha256};
 }
 
 export async function saveKnowledgeDraft(input: DraftInput) {

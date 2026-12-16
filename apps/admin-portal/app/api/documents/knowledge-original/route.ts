@@ -7,9 +7,10 @@ export async function GET(request:NextRequest) {
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
     return NextResponse.json({error:"Invalid document ID."},{status:400});
   try {
-    const file=await readOriginalKnowledgePdf(id);
-    if(!file) return NextResponse.json({error:"Original PDF is unavailable. Use the extracted text or official source instead."},{status:404});
-    return new NextResponse(await file.arrayBuffer(),{headers:{
+    const original=await readOriginalKnowledgePdf(id);
+    if(!original) return NextResponse.json({error:"Original PDF is unavailable. Use the extracted text or official source instead."},{status:404});
+    return new NextResponse(await original.file.arrayBuffer(),{headers:{
+      "X-Content-SHA256":original.sha256,
       "Content-Type":"application/pdf",
       "Content-Disposition":(request.nextUrl.searchParams.get("download")==="1"?"attachment":"inline")+'; filename="original.pdf"',
       "Cache-Control":"private, no-store",

@@ -5,12 +5,17 @@ Branch: fix/admin-knowledge-performance-20261216. Never merge or deploy before r
 - 4f659a324b17a961c5bcfad004296905d46b2373: title-derived category filter, unverified.
 - b972d3aaf495500e65ff42345c9d69a94b1a6f1e: permission-checked PDF reader, unverified.
 ## Current changes
-Original PDF draft creation, direct signed upload, ownership and byte validation, SHA-256 calculation, separate indexing, authenticated original-byte endpoint, UI links and private bucket SQL. Source-level regression guards added. New changes require CI and staging verification. PDF revisions still use legacy text revision flow; native viewer printing depends on browser. No original files imported.
+Original PDF draft creation, direct signed upload, ownership and byte validation, SHA-256 calculation, separate indexing, authenticated original-byte endpoint, UI links and private bucket SQL. Source-level regression guards added. New changes require CI and isolated fixture tests and authorized non-destructive production smoke verification. PDF revisions still use legacy text revision flow; native viewer printing depends on browser. No original files imported.
 ## Pending
-- Apply and validate bucket SQL in isolated staging; verify signed upload, access denial, download SHA-256, PDF rendering/printing, failed upload recovery, PDF revision preservation and indexing.
+- Apply the reviewed additive migration only at authorized release; validate policy and storage in isolated test fixtures; verify signed upload, access denial, download SHA-256, PDF rendering/printing, failed upload recovery, PDF revision preservation and indexing.
 - Verify all categories, controls and duplicate handling; add persistent verified category metadata.
 - 0/100 new verified documents imported. Obtain official sources, dedupe, record amendments, store originals, index and verify retrieval/citations. No placeholder data.
 - 0/36 authenticated admin browser pages verified; all resident workflows, API, security, accessibility, cross-browser and performance testing outstanding.
-- No staging credentials or authenticated browser session established. Do not use production as test environment.
+- No separate staging environment is required or authorized. Do not use production records for mutation/security/load testing. Authenticated browser credentials are not available in this chat.
 - CI commands: npm test --workspace=apps/admin-portal; npm test --workspace=apps/resident-pwa; npm run type-check --workspaces --if-present; npm run build:admin; npm run build:pwa.
-- No production data mutations or deployment. Latest CI must pass; staging verification, backups and explicit merge approval required.
+- No production data mutations or deployment. Latest CI must pass; isolated fixture tests and authorized non-destructive production smoke verification, backups and explicit merge approval required.
+
+## PDF integrity follow-up
+- Base: 212f21148f5c6c6cd22ee4fefa1bbebadecacaf2. Portal quality gates succeeded; other jobs not rechecked here.
+- Added server-side byte validator, immutable service-only checksum metadata, download checksum comparison and response header, additive SQL migration and runtime tests for corrupt/oversized/truncated files. Original text extraction is still browser-side; full structural validation and malicious PDF screening are not implemented. No database changes applied.
+- The new runtime tests use synthetic signature fixtures, not legal documents. Execute npm test --workspace=apps/admin-portal; latest CI evidence pending.
