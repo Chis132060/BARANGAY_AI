@@ -10,7 +10,7 @@ test("original upload is separate from text and requires ownership before indexi
  assert.match(a,/expected.sha256!==actual.sha256/);
  const p=read("../app/(dashboard)/knowledge/page.tsx");
  assert.match(p,/uploadToSignedUrl\(draft.path,draft.token,originalPdf/);
- assert.match(p,/finalizeOriginalPdfUpload\(draft.id,textContent\)/);
+ assert.match(p,/finalizeOriginalPdfUpload\(draft.id,textContent,input.autoPublishReviewed\)/);
 });
 test("original endpoint preserves bytes and private access",()=>{
  const r=read("../app/api/documents/knowledge-original/route.ts");
@@ -24,4 +24,12 @@ test("category filtering is combined with status and search",()=>{
  const p=read("../app/(dashboard)/knowledge/page.tsx");
  assert.match(p,/aria-label="Filter by category"/);
  assert.match(p,/knowledgeCategory\(doc.title\) === categoryFilter/);
+});
+
+test("original PDF activation uses the existing authorized review and index gate",()=>{
+ const a=read("../app/(dashboard)/knowledge/actions.ts").split("export async function finalizeOriginalPdfUpload")[1].split("export async function readOriginalKnowledgePdf")[0];
+ assert.match(a,/prepareUploadPublication/);
+ assert.match(a,/rememberUploadPublication/);
+ assert.match(a,/tryReviewedUploadPublication/);
+ assert.ok(a.indexOf("inspectOriginalPdf")<a.indexOf("prepareUploadPublication"));
 });

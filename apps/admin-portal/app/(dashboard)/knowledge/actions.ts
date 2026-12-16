@@ -305,7 +305,7 @@ export async function createOriginalPdfUpload(input: DraftInput) {
   return {id:doc.id,path:data.path,token:data.token};
 }
 
-export async function finalizeOriginalPdfUpload(id:string,text:string) {
+export async function finalizeOriginalPdfUpload(id:string,text:string,autoPublishReviewed=false) {
   const access=await authorize("canCreate");
   const doc=await readDoc(access,id);
   const {data:owner,error:ownerError}=await access.admin.from("knowledge_docs").select("uploaded_by").eq("id",id).single();
@@ -334,7 +334,18 @@ export async function finalizeOriginalPdfUpload(id:string,text:string) {
   if(!response.ok) throw new Error("Indexing failed. Original PDF remains in the unpublished draft.");
   const result=await response.json();
   if(!Number.isInteger(result.chunks_created)||result.chunks_created<1) throw new Error("No indexed text returned.");
-  return {id,chunksCreated:result.chunks_created as number,publication:"review_required" as const};
+  let publication:"active"|"pending_index"|"review_required"="review_required";
+  // File integrity alone is not evidence of legal authenticity. Use the same
+  // authorized source-review and database index gates as text uploads.
+  const approval=await prepareUploadPublication(access,{
+    title:doc.title,text,audience:doc.audience,sourceType:"pdf",
+    revisionOf:doc.revision_of||undefined,autoPublishReviewed:autoPublishReviewed===true,
+  },doc.title,text,doc.source_reference||"");
+  if(approval) {
+    try {if(await rememberUploadPublication(access,id,approval)) publication=await tryReviewedUploadPublication(access,id);}
+    catch {console.warn("Original PDF retained for review.");}
+  }
+  return {id,chunksCreated:result.chunks_created as number,publication};
 }
 
 export async function readOriginalKnowledgePdf(id: string) {

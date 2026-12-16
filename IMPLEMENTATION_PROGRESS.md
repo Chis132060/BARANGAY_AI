@@ -28,3 +28,7 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## Knowledge corpus import pipeline
 - Added explicit-review, checksum-validated offline manifest preparation and guarded repeatable draft importer. No writes run. Seven government source search results recorded as unapproved candidates; full-page retrieval failed and legal/completeness review remains pending. 0/100 confirmed imported, 0 original files obtained. Added Python validation tests to existing PR workflow.
+
+## Existing knowledge inventory and PDF publication workflow
+- Production read-only audit: 31 documents (all active), 38 chunks, 29 file URLs, zero saved extracted_text and source_reference, nine legacy vector chunks, zero chunks with explicit active publication_status. Modern vector readiness and original official content need separate checks. No source authenticity or full-text verification claimed. No data changed.
+- PDF upload now routes eligible approving-administrator attestations through existing source review and transactional indexing gates, including retry metadata. Added regression guard; UI derives known indexed, unknown index, review and failed counts from loaded records. Full-file storage for DOCX/TXT/MD still pending. 0/100 additional verified imports.

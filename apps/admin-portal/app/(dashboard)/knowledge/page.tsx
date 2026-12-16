@@ -312,7 +312,7 @@ export default function KnowledgePage() {
         const draft = await createOriginalPdfUpload(input);
         const {error} = await supabase.storage.from("knowledge-originals").uploadToSignedUrl(draft.path,draft.token,originalPdf,{contentType:"application/pdf"});
         if(error) throw new Error("Original PDF upload failed. Draft remains unpublished.");
-        result = await finalizeOriginalPdfUpload(draft.id,textContent);
+        result = await finalizeOriginalPdfUpload(draft.id,textContent,input.autoPublishReviewed);
       } else {
         result = await saveKnowledgeDraft(input);
       }
@@ -370,6 +370,10 @@ export default function KnowledgePage() {
   const stats = {
     total: docs.length,
     active: docs.filter((d) => d.status === "active").length,
+    indexed: docs.filter(d=>d.index && d.index.total_chunks>0 && d.index.indexed_chunks===d.index.total_chunks && !d.index.failed_jobs && !d.index.pending_jobs).length,
+    indexUnknown: docs.filter(d=>!d.index).length,
+    failed: docs.filter(d=>(d.index?.failed_jobs??0)>0).length,
+    review: docs.filter(d=>d.status==="draft" || (d.status==="active" && d.index && d.index.approved_chunks<d.index.total_chunks)).length,
     flagged: auditLogs.filter((l) => l.flagged).length,
     avgLatency: measuredAudits.length
       ? Math.round(measuredAudits.reduce((a, l) => a + (l.latency_ms ?? 0), 0) / measuredAudits.length)
@@ -406,6 +410,10 @@ export default function KnowledgePage() {
         {[
           { label: "Total Docs", value: listError || refreshing ? "—" : stats.total, icon: FileText, color: "text-blue-600 bg-blue-50" },
           { label: "Active Docs", value: listError || refreshing ? "—" : stats.active, icon: CheckCircle, color: "text-green-600 bg-green-50" },
+          { label: "Fully indexed (known)", value: listError || refreshing ? "—" : stats.indexed, icon: BookOpen, color: "text-green-600 bg-green-50" },
+          { label: "Index status unknown", value: listError || refreshing ? "—" : stats.indexUnknown, icon: Clock, color: "text-gray-600 bg-gray-100" },
+          { label: "Review needed", value: listError || refreshing ? "—" : stats.review, icon: AlertTriangle, color: "text-amber-600 bg-amber-50" },
+          { label: "Index failures", value: listError || refreshing ? "—" : stats.failed, icon: AlertTriangle, color: "text-red-600 bg-red-50" },
           { label: "Flagged (last 50)", value: auditError || (auditLoading && !auditLastUpdated) ? "—" : stats.flagged, icon: AlertTriangle, color: "text-red-600 bg-red-50" },
           { label: "Avg Latency", value: auditError || stats.avgLatency === null ? "—" : `${stats.avgLatency}ms`, icon: BarChart2, color: "text-purple-600 bg-purple-50" },
         ].map(({ label, value, icon: Icon, color }) => (
