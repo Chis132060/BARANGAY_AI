@@ -12,3 +12,19 @@ test("unknown ordinance never substitutes unrelated source",async()=>{const x=aw
 test("short followup uses nearest explicit same-chat ordinance only",()=>{const turns=[{sender:"user",message:"Butuan Ordinance 6955-2023"},{sender:"ai",message:"Reference"}];assert.equal(m.resolvePolicyFollowup("unsay naa ana?",turns),"Explain Butuan Ordinance 6955-2023");assert.equal(m.resolvePolicyFollowup("unsay naa ana?",[...turns,{sender:"user",message:"weather"}]),null);assert.equal(m.resolvePolicyFollowup("unsay naa ana?",[]),null);});
 
 test("follow-up cannot turn another city ordinance into Butuan law",()=>{assert.equal(m.resolvePolicyFollowup("unsay naa ana?",[{sender:"user",message:"Quezon City Ordinance 6955-2023"}]),null);});
+
+test("misspelled public city ordinance routes to city code only",async()=>{
+  const q="waht is the butuan ordinace";
+  assert.equal(p.isPolicyQuestion(q),true);
+  assert.equal(p.publicPolicyAuditQuestion(q,p.normalizePolicyQuestion(q)),q);
+  const x=await p.getVerifiedPolicyAnswer(db,q,"ceb");
+  assert.match(x.answer,/6955-2023/);
+  assert.doesNotMatch(x.answer,/Indigency/);
+  assert.equal(x.context_used,true);
+});
+test("audit grammar never exposes arbitrary resident information",()=>{
+  for(const q of ["what is the butuan ordinance my name is Juan","Butuan ordinance 6955-2023 call me at 09123456789","Butuan ordinance my email is a@b.com","ordinance my family has no food"]){
+    assert.match(p.publicPolicyAuditQuestion(q,q),/^POLICY_QUERY:/);
+    assert.doesNotMatch(p.publicPolicyAuditQuestion(q,q),/Juan|09123456789|a@b\.com|family/);
+  }
+});

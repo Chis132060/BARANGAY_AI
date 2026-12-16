@@ -26,6 +26,7 @@ const IGNORE = new Set([
   "here", "what", "should", "could", "can", "with", "your",
   "were", "when", "this", "that", "from", "just", "need", "have",
   "law", "laws", "policy", "policies", "document", "services",
+  "butuan", "city", "tandang", "poblacion", "ordinance", "ordinances", "ordinace", "ordiance", "ordinence", "ordinnance", "ordinansa", "ordinansiya", "waht",
   "wala", "walang", "kaming", "akong", "kami",
 ]);
 
@@ -61,7 +62,7 @@ function relevance(message: string, row: VerifiedSource): number {
   let score = 0;
   for (const item of keywords) {
     const k = canonical(item);
-    if (!k || k.length < 4 || IGNORE.has(k)) continue;
+    if (!k || k.length < 4 || IGNORE.has(k) || !words(k).some(w=>w.length>=4 && !IGNORE.has(w))) continue;
     if (text.includes(" " + k + " ")) {
       // Staff keywords can contain everyday phrases ("ninakawan ako").
       score += k.includes(" ") ? 9 : 6;
@@ -120,7 +121,7 @@ export async function getVerifiedResidentConcernAnswer(
     // information, not an arbitrary local penalty or long-term 4Ps law.
     .filter(source => !welfare || ["government_program", "city_service"].includes(source.authority ?? ""))
     .map(source => ({ source, score: relevance(message, source) }))
-    .filter(match => match.score >= 2)
+    .filter(match => match.score >= 3)
     .sort((a, b) => b.score - a.score);
   if (!candidates.length) return null;
 

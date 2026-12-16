@@ -139,3 +139,8 @@ test("review workflow, official program classification, and PDFs stay separated 
   assert.match(adminPage, /kind=catalog/);
   assert.match(adminPage, /signed PDF/);
 });
+
+test("generic locality and ordinance typo never select social welfare",async()=>{
+  assert.equal(await getVerifiedResidentConcernAnswer(mockDb([city]),"waht is the butuan ordinace","ceb"),null);
+  assert.equal(await getVerifiedResidentConcernAnswer(mockDb([city]),"butuan city","en"),null);
+});

@@ -505,6 +505,14 @@ export function ChatInterface() {
     }
   }
 
+  // The server records only a validated public catalog title, not the resident text or form data.
+  async function auditLocalForm(formTitle: string, token: string) {
+    try {
+      const result = await fetch("/api/chat/local-audit", {method:"POST",headers:{"Content-Type":"application/json"},cache:"no-store",body:JSON.stringify({formTitle,sessionId:token})});
+      if (!result.ok || (await result.json()).auditRecorded !== true) console.warn("Local form audit not confirmed");
+    } catch { console.warn("Local form audit unavailable"); }
+  }
+
   async function persistLocalExchange(question: string, answer: string,
     formType?: string, citations?: string[], token = sessionId) {
     await persistLocalMessage("user", question, token);
@@ -546,7 +554,7 @@ export function ChatInterface() {
       if (isLoggedIn) {
         const requestText = `Apply for ${formTitle}`;
         const responseText = `Narito ang ${formTitle} form. Mula sa verified barangay catalog ang requirements. Walang request na naipapasa hangga't hindi mo pinipindot ang Submit.`;
-        void persistLocalExchange(requestText, responseText, document, [], sessionId);
+        void persistLocalExchange(requestText, responseText, document, [], sessionId).then(()=>auditLocalForm(formTitle,sessionId));
       }
     } else if (params.get("services") === "1") {
       setServiceDirectoryOpen(true);
@@ -721,7 +729,7 @@ export function ChatInterface() {
         formType: userFormRequest.formType, formTitle,
         timestamp: Date.now(),
       }]);
-      if (isLoggedIn) void persistLocalExchange(userText, formReplyText, userFormRequest.formType, [], sessionId);
+      if (isLoggedIn) void persistLocalExchange(userText, formReplyText, userFormRequest.formType, [], sessionId).then(()=>auditLocalForm(formTitle,sessionId));
       voiceRequestInFlightRef.current = false;
       return;
     }
@@ -734,7 +742,7 @@ export function ChatInterface() {
         formType: "catalog", formTitle,
         timestamp: Date.now(),
       }]);
-      if (isLoggedIn) void persistLocalExchange(userText, formReplyText, "catalog", [], sessionId);
+      if (isLoggedIn) void persistLocalExchange(userText, formReplyText, "catalog", [], sessionId).then(()=>auditLocalForm(formTitle,sessionId));
       voiceRequestInFlightRef.current = false;
       return;
     }
