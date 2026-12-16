@@ -60,6 +60,17 @@ function republicActNumbers(value: string): string[] {
   return [...new Set(Array.from(value.matchAll(/\b(?:r\s*\.?\s*a\s*\.?|republic\s+act)\s*(?:no\.?\s*)?(\d{3,6})\b/gi), match => match[1]))];
 }
 
+function historicalActNumbers(value: string): string[] {
+  const remaining = value.replace(/\brepublic\s+act\s*(?:no\.?\s*)?\d{3,6}\b/gi," ");
+  return [...new Set(Array.from(remaining.matchAll(/\bact\s*(?:no\.?\s*)?(\d{3,6})\b/gi),m=>m[1]))];
+}
+function resolutionNumbers(value: string): string[] {
+  return [...new Set(Array.from(value.matchAll(/\bresolution\s*(?:no\.?\s*)?(\d{1,3})\s*[-–—]\s*(\d{1,4})\s*[-–—]\s*(\d{4})\b/gi),m=>m[1]+"-"+m[2]+"-"+m[3]))];
+}
+export function hasExactLegalReference(message: string): boolean {
+  return historicalActNumbers(message).length>0 || resolutionNumbers(message).length>0 ||
+    republicActNumbers(message).length>0 || ordinanceNumbers(message).length>0;
+}
 export function ordinanceNumbers(message: string): string[] {
   return [...new Set(Array.from(message.matchAll(/\b(\d{4})\s*[-–—]\s*(\d{4})\b/g), m => m[1]+"-"+m[2]))];
 }
@@ -81,6 +92,7 @@ export function publicPolicyAuditQuestion(original: string, resolved: string): s
   const words = normalized.replace(/\b\d{4}\s*[-–—]\s*\d{4}\b/g," ").replace(/\b(?:ra|republic act)\s*(?:no\.?\s*)?\d{3,6}\b/g,"ra");
   const allowed = /^(?:\s|[?.,!]|\b(?:what|is|the|are|of|in|about|explain|list|show|me|please|tell|which|ordinance|ordinances|ordinansa|ordinansiya|butuan|city|barangay|tandang|sora|policy|policies|law|laws|ra|ano|ang|mga|ng|sa|unsa|unsay|naa|pasabot|aning|anin|balaod|batas|po|no)\b)+$/i;
   if (raw.length <= 180 && /^[\p{L}\p{N}\s?.,!–—-]+$/u.test(raw) && isExplicitOrdinanceQuestion(normalized) && allowed.test(words)) return raw;
+  if (raw.length <= 180 && /^(?:(?:what\s+is|explain|tell\s+me\s+about|unsa\s+ang|unsay\s+pasabot\s+sa|ano\s+ang)\s+)?act\s*(?:no\.?\s*)?\d{3,6}(?:\s+article\s+\d{1,4})?[?!.]*$/i.test(normalized)) return raw;
   // Only a server-resolved, fixed-format follow-up may preserve its ordinance number.
   if (/^Explain Butuan Ordinance \d{4}-\d{4}$/i.test(resolved) && /^(?:unsay naa ana|unsa na|what is that|explain that|ano iyon|ano yan)[?!.\s]*$/i.test(raw)) {
     return "POLICY_QUERY:" + ordinanceNumbers(resolved)[0];
@@ -90,7 +102,7 @@ export function publicPolicyAuditQuestion(original: string, resolved: string): s
 
 export function isPolicyQuestion(message: string): boolean {
   message = normalizePolicyQuestion(message);
-  return ordinanceNumbers(message).length > 0 || republicActNumbers(message).length > 0 || /(?:^|[^a-z])(?:polic(?:y|ies|ys)|polisiya|ordinance|ordinances|ordinansa|ordinansiya|patakaran|batas|balaod|lagda|curfew|multa|fine|penalty|penalties|noise|karaoke|regulation|regulasyon|zoning|sanitation|solid waste|basura|garbage|smoking|traffic rule|resolution|reklamo|magreklamo|sumbong|kapitbahay|away|gulo|pananakit|nananakit|sinasaktan|sinaktan|binubugbog|bugbog|saktan|pananakot|pinagbabantaan|abuso|abuse|harass(?:ment)?|bastos|threat|banta|marital|asawa|protection order|evacuation|bagyo|baha|disaster|data privacy|jobseeker|job seeker|first time job|senior citizen|pwd|child abuse|bata|bullying|diskriminasyon|discrimination|labor rights)(?:$|[^a-z])/i.test(message);
+  return hasExactLegalReference(message) || /(?:^|[^a-z])(?:polic(?:y|ies|ys)|polisiya|ordinance|ordinances|ordinansa|ordinansiya|patakaran|batas|balaod|lagda|curfew|multa|fine|penalty|penalties|noise|karaoke|regulation|regulasyon|zoning|sanitation|solid waste|basura|garbage|smoking|traffic rule|resolution|reklamo|magreklamo|sumbong|kapitbahay|away|gulo|pananakit|nananakit|sinasaktan|sinaktan|binubugbog|bugbog|saktan|pananakot|pinagbabantaan|abuso|abuse|harass(?:ment)?|bastos|threat|banta|marital|asawa|protection order|evacuation|bagyo|baha|disaster|data privacy|jobseeker|job seeker|first time job|senior citizen|pwd|child abuse|bata|bullying|diskriminasyon|discrimination|labor rights)(?:$|[^a-z])/i.test(message);
 }
 
 function isPersonalSafetyDisclosure(message: string): boolean {
@@ -291,6 +303,35 @@ export async function getVerifiedPolicyAnswer(
         searchable: [title, safeText(row.summary), ...keywords].join(" "),
       });
     }
+  }
+
+  // Historical Acts and numbered resolutions are different legal namespaces.
+  const historical = historicalActNumbers(message);
+  const resolutions = resolutionNumbers(message);
+  if ((historical.length || resolutions.length) && !isPersonalSafetyDisclosure(message)) {
+    const requestedArticles = [...new Set(Array.from(message.matchAll(/\b(?:article|art\.?)\s*(\d{1,4})\b/gi),m=>m[1]))];
+    const matched = items.filter(item => {
+      if (historical.length && item.citation.startsWith("Philippine national law:") &&
+          historical.some(n=>historicalActNumbers(item.title).includes(n))) {
+        if (!requestedArticles.length) return true;
+        const article = item.title.match(/\barticle\s+(\d{1,4})\b/i)?.[1];
+        return !!article && requestedArticles.includes(article);
+      }
+      return resolutions.length>0 && item.citation.startsWith("Butuan City social welfare service:") &&
+        resolutions.some(n=>resolutionNumbers(item.title).includes(n));
+    });
+    const missing = [
+      ...historical.filter(n=>!matched.some(i=>historicalActNumbers(i.title).includes(n))).map(n=>"Act No. "+n),
+      ...resolutions.filter(n=>!matched.some(i=>resolutionNumbers(i.title).includes(n))).map(n=>"Resolution "+n),
+      ...requestedArticles.filter(n=>!matched.some(i=>i.title.match(/\barticle\s+(\d{1,4})\b/i)?.[1]===n)).map(n=>"Article "+n)
+    ];
+    const heading = language==="ceb"?"Gikan sa verified nga opisyal nga reference:":
+      language==="tgl"?"Mula sa verified na opisyal na sanggunian:":"From the verified official references:";
+    const caution = language==="ceb"?"Mga piniling reference kini, dili kompleto nga kopya sa balaod. Unsang probisyon ang gusto nimong masabtan?":
+      language==="tgl"?"Mga piling sanggunian ito, hindi ang buong batas. Aling probisyon ang gusto mong malaman?":
+      "These are selected verified references, not the complete legal text. Which provision would you like explained?";
+    const unavailable = missing.length ? (language==="ceb"?"Walay verified nga reference para sa ":language==="tgl"?"Walang verified na sanggunian para sa ":"No verified reference found for ")+missing.join(", ")+ "." : "";
+    return {answer:[matched.length?heading+"\n\n"+matched.map(i=>i.title+"\n"+excerpt(i.body,[],480)).join("\n\n")+"\n\n"+caution:"",unavailable].filter(Boolean).join("\n\n"),citations:matched.map(i=>i.citation),context_used:matched.length>0,flagged:missing.length>0};
   }
 
   // Explicit Butuan ordinance inquiries must not rank social services or national law as city ordinances.

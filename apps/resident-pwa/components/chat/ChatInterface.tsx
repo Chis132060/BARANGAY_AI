@@ -849,6 +849,8 @@ export function ChatInterface() {
 
       const data = await res.json();
       if (data.error) throw new Error(data.error);
+      // Successful authenticated chat confirms the session on the server.
+      setCachedAuthUnverified(false);
 
       const aiText: string = data.answer ?? "";
       const citations: string[] = data.citations ?? [];

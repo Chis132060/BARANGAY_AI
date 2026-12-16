@@ -1,0 +1,17 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
+const source=readFileSync(new URL("../lib/ai/verified-policy-grounding.ts",import.meta.url),"utf8");
+const exports={};vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,URL,Date});
+const p=exports;
+const mk=(title,authority="national_law",jurisdiction_scope="philippines")=>({title,authority,jurisdiction_scope,source_url:"https://elibrary.judiciary.gov.ph/reference",summary:"A verified summary for this specific provision in the approved government reference catalog.",status:"Published",verified_at:"2026-12-16",keywords:[]});
+const rows=[mk("Act No. 3815 — Revised Penal Code, Article 293 (Robbery)"),mk("Act No. 3815 — Revised Penal Code, Article 308 (Theft)"),mk("RA 3815 — Synthetic distinct namespace"),mk("Butuan SP Resolution 17-249-2026 — Medical assistance","city_service","butuan_city"),mk("Butuan Ordinance 5445-2017 — Anti-illegal dumping","city_code_index","butuan_city")];
+const db={from(table){const q={select:()=>q,eq:()=>q,in:()=>q,or:()=>q,not:()=>q,limit:async()=>({data:table==="verified_legal_sources"?rows:[],error:null})};return q}};
+test("actual screenshot question retrieves both historical Act references, not the same-number RA",async()=>{assert.equal(p.isPolicyQuestion("what is Act No. 3815"),true);const r=await p.getVerifiedPolicyAnswer(db,"what is Act No. 3815","ceb");assert.equal(r.citations.length,2);assert.match(r.answer,/Article 293/);assert.match(r.answer,/Article 308/);assert.doesNotMatch(r.answer,/Synthetic distinct namespace/);assert.equal(r.context_used,true)});
+test("exact article isolates its reference",async()=>{const r=await p.getVerifiedPolicyAnswer(db,"Act No. 3815 Article 308","en");assert.equal(r.citations.length,1);assert.match(r.answer,/Article 308/);assert.doesNotMatch(r.answer,/Article 293/)});
+test("missing article does not substitute other provisions",async()=>{const r=await p.getVerifiedPolicyAnswer(db,"Act No. 3815 Article 999","en");assert.equal(r.citations.length,0);assert.equal(r.flagged,true)});
+test("unknown historical Act does not become an unrelated national law",async()=>{const r=await p.getVerifiedPolicyAnswer(db,"Act No. 9999","en");assert.equal(r.citations.length,0);assert.equal(r.flagged,true)});
+test("resolution excludes unrelated ordinances",async()=>{const r=await p.getVerifiedPolicyAnswer(db,"Butuan SP Resolution 17-249-2026","en");assert.equal(r.citations.length,1);assert.match(r.answer,/17-249-2026/);assert.doesNotMatch(r.answer,/5445-2017/)});
+test("public historical query visible in audit but private additions are not copied",()=>{assert.equal(p.publicPolicyAuditQuestion("what is Act No. 3815","what is Act No. 3815"),"what is Act No. 3815");assert.equal(p.publicPolicyAuditQuestion("what is Act No. 3815 my name is Juan","what is Act No. 3815 my name is Juan"),"POLICY_QUERY:general")});

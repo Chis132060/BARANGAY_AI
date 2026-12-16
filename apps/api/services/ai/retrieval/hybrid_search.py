@@ -93,11 +93,23 @@ class HybridRetriever:
             logger.warning("Could not verify current knowledge visibility; retrieval failed closed.")
             return []
 
-    async def _keyword_search(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
+    @staticmethod
+    def keyword_queries(query: str, expanded_query: str = "") -> List[str]:
+        # Preserve identifiers and original word order. Do not force all
+        # translated/expanded synonyms into one conjunctive search.
+        acts = list(dict.fromkeys(re.findall(r"\b(?:r\s*\.?\s*a\s*\.?|republic\s+act)\s*(?:no\.?\s*)?(\d{3,6})\b", query, re.I)))
+        if acts:
+            return ["RA " + number for number in acts[:5]]
+        cleaned = re.sub(r"^(?:(?:what (?:is|are)|can you explain|tell me about|explain|how (?:do|can) i|unsa(?:y)? (?:ang|pasabot sa)|ano ang|ano ang ibig sabihin ng|paano ang)\s+)", "", query.strip(), flags=re.I).strip(" ?!.")
+        variants = [query.strip(), cleaned]
+        if expanded_query and expanded_query.strip() != query.strip():
+            variants.append(expanded_query.strip())
+        return list(dict.fromkeys(v for v in variants if v))[:3]
+
+    async def _keyword_search(self, query: str, limit: int = 20, expanded_query: str = "") -> List[Dict[str, Any]]:
         """Exact full-text retrieval; statutory identifiers are language independent."""
         try:
-            acts = list(dict.fromkeys(re.findall(r"\b(?:r\s*\.?\s*a\s*\.?|republic\s+act)\s*(?:no\.?\s*)?(\d{3,6})\b", query, re.I)))
-            terms = ["RA " + number for number in acts] if acts else [query]
+            terms = self.keyword_queries(query, expanded_query)
             matches = {}
             for term in terms[:5]:
                 response = self.supabase.rpc("keyword_search_chunks", {"search_term": term, "match_count": limit}).execute()
@@ -109,7 +121,7 @@ class HybridRetriever:
             logger.warning("Keyword retrieval unavailable (%s)",type(error).__name__)
             return []
 
-    async def retrieve(self, query: str, top_k: int = 8) -> List[Dict[str, Any]]:
+    async def retrieve(self, query: str, top_k: int = 8, expanded_query: str = "") -> List[Dict[str, Any]]:
         """
         1. Fetch candidates from Vector Search
         2. Fetch candidates from Keyword Search
@@ -118,8 +130,8 @@ class HybridRetriever:
         """
         # Fetch both concurrently (in a real async environment we use asyncio.gather)
         # Supabase python client is mostly sync right now, but wrapped in async.
-        vector_results = await self._vector_search(query, limit=30)
-        keyword_results = await self._keyword_search(query, limit=20)
+        vector_results = await self._vector_search(expanded_query or query, limit=30)
+        keyword_results = await self._keyword_search(query, limit=20, expanded_query=expanded_query)
         
         # Normalize provider-specific RPC shapes before merging. Vector RPCs
         # return chunk_id; legacy keyword search implementations may return id.
