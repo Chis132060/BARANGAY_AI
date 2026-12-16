@@ -25,3 +25,6 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## Browser test coverage
 - Added browser runner that discovers all 36 protected Admin routes and tests anonymous access gates on Chromium desktop and Firefox mobile against an isolated local build; CI also checks unauthorized original-PDF access. Authenticated read-only mode can be executed with an explicitly authorized QA browser state, never logs credentials or resident data. Anonymous gate checks do not establish authenticated functionality or performance. New workflow results pending.
+
+## Knowledge corpus import pipeline
+- Added explicit-review, checksum-validated offline manifest preparation and guarded repeatable draft importer. No writes run. Seven government source search results recorded as unapproved candidates; full-page retrieval failed and legal/completeness review remains pending. 0/100 confirmed imported, 0 original files obtained. Added Python validation tests to existing PR workflow.
