@@ -91,3 +91,6 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## Grounded answer and citation repair
 - Added exact retrieved-quote, numeric claim, citation membership and answer coverage checks for document-only RAG; failed validation returns localized abstention, not PASS. This is deterministic protection, not semantic entailment proof. Live tool answer path remains compatible. Enrich retrieval with authorized parent title/source and persisted chunk metadata; resident citation strings show actual pages/sections if present. Optional agent returns the validated backend answer instead of an unchecked paraphrase. Added isolated tests, CI pending. No production data or provider calls. Downloaded previous CI artifact 17019044367 and verified it contains only failure report (no originals); local direct retrieval also failed DNS resolution.
+
+## OCR runner repository correction
+- Run 49841845845 / job 153577518919 reported Microsoft Ubuntu repository HTTP 403 during apt update (before OCR). Restrict this job's apt invocations to the existing Ubuntu deb822 source file via job-local sourceparts and /dev/null sourcelist. Keep Ubuntu signature verification unchanged; no global runner source edits. Actual hybrid OCR result pending. No production changes.

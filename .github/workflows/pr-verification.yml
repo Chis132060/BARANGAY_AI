@@ -165,8 +165,12 @@ jobs:
           java-version: '17'
       - name: Install isolated hybrid dependencies
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
+          # OCR only needs Ubuntu's signed repositories. Use a job-local source
+          # list, leaving the runner's Microsoft and other third-party sources untouched.
+          sudo install -d -m 0755 /tmp/barangay-ocr-apt-sources
+          sudo install -m 0644 /etc/apt/sources.list.d/ubuntu.sources /tmp/barangay-ocr-apt-sources/ubuntu.sources
+          sudo apt-get -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=/tmp/barangay-ocr-apt-sources update -qq
+          sudo apt-get -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=/tmp/barangay-ocr-apt-sources install -y tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
           # Tagalog is not packaged on this runner; install upstream released data.
           tessdir="$(tesseract --list-langs 2>&1 | sed -n 's/.*"\([^"]*\)".*/\1/p' | head -1)"
           test -d "$tessdir"
