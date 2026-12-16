@@ -15,7 +15,7 @@ import {
   MapPin,
   Phone,
 } from "lucide-react";
-import { approveResident, rejectResident, fetchPendingVerifications, fetchResidentIdPhotoUrl } from "../../actions";
+import { approveResidentWithResult, rejectResident, fetchPendingVerifications, fetchResidentIdPhotoUrl } from "../../actions";
 import type { PendingResident } from "../../actions";
 import { useAuth } from "@/components/auth-provider";
 import { createClient } from "@/lib/supabase/client";
@@ -98,7 +98,8 @@ export function VerificationQueueClient({ initialResidents, error: initialError 
     setProcessingId(id);
     setError(null);
     try {
-      await approveResident(id);
+      const result = await approveResidentWithResult(id);
+      if (!result.ok) { setError(result.error || "Failed to approve resident"); return; }
       // This page is a pending-only queue. Remove the approved record so it
       // cannot continue appearing as pending if realtime delivery is delayed.
       setResidents((prev) => prev.filter((r) => r.id !== id));

@@ -9,21 +9,32 @@ type SourceType = "txt" | "md" | "manual" | "pdf" | "docx";
 type Action = "canView" | "canCreate" | "canEdit" | "canApprove";
 type DraftInput = { title: string; audience: Audience; sourceType: SourceType; text: string; description?: string; sourceReference?: string; revisionOf?: string };
 
-async function authorize(action: Action) {
+async function authorizeActor(action: Action) {
   const session = createClient();
   const { data: { user }, error } = await session.auth.getUser();
-  if (error || !user || !(await checkUserPermission(user.id, "documents", action))) {
+  if (error || !user) {
+    console.warn("Knowledge authorization denied", {stage:"session",code:error?.code ?? "no-user"});
     throw new Error("Document management permission required.");
   }
-  const admin = createAdminClient();
-  const { data: account, error: accountError } = await admin.from("users")
+  if (!(await checkUserPermission(user.id, "documents", action))) {
+    console.warn("Knowledge authorization denied", {stage:"module-permission"});
+    throw new Error("Document management permission required.");
+  }
+  // The verified actor may read their own identity. Do not rely on the
+  // service credential to establish the caller's role.
+  const { data: account, error: accountError } = await session.from("users")
     .select("role:roles(name)").eq("id", user.id).maybeSingle();
   const role = Array.isArray(account?.role) ? account?.role[0] : account?.role;
   const name = (role as { name?: string } | null)?.name;
   if (accountError || !name || !["Super Admin", "Barangay Captain", "Secretary", "Staff"].includes(name)) {
+    console.warn("Knowledge authorization denied", {stage:"database-role",code:accountError?.code ?? "not-authorized"});
     throw new Error("Document management permission required.");
   }
-  return { admin, session, user, canReadAdmin: ["Super Admin", "Barangay Captain"].includes(name) };
+  return {session, user, canReadAdmin: ["Super Admin", "Barangay Captain"].includes(name)};
+}
+async function authorize(action: Action) {
+  const actor = await authorizeActor(action);
+  return {...actor, admin: createAdminClient()};
 }
 
 function validateId(id: string) {
@@ -32,50 +43,147 @@ function validateId(id: string) {
   }
 }
 
-async function readDoc(access: Awaited<ReturnType<typeof authorize>>, id: string) {
+const LEGACY_PUBLIC_IDS = new Set(["03673466-832c-432d-85d5-e0a17b7cc627","078ada85-2dce-49ff-8a05-f8491d04e9be","0cefd7dd-6e0e-48da-bba1-3f25c51e137b","0fb6aa02-44db-4eb0-9bdd-b7e0df8db9a8","26ed3e47-d75e-4786-bed5-417bd432a43d","2abcc93a-634c-551c-b37a-b7a6c4ea2e03","2b5c702e-57ad-4893-a054-4233fe2c2c52","3aed956e-0641-454a-bf0f-1ff4b358681e","453bd742-d45d-499e-99ff-86e83ce1cc66","45c02b3e-02b3-491d-a80e-e5feafb483ac","4a6ee5de-39f2-45c2-ae74-e4ca5e02058f","4f3830e1-80ff-412b-8a3c-a21992d0c29a","7382f247-ab45-5089-9d4f-2ae6ab2aba1c","88277fa9-a8f1-4537-9d8b-c95d29365a72","ca1c668c-67b4-4364-b2ca-ac5d0b26ff11","d1c4ab22-8bb9-4d91-8037-af8559ccdbbd","dd59950f-5128-4e0b-b794-d29c4c357fc4"]);
+const LEGACY_FIELDS = "id,title,source_type,audience,status,created_at";
+const MODERN_FIELDS = "id,title,source_type,audience,status,created_at,description,source_reference,revision_of,extracted_text";
+type LegacyKnowledgeRow = {id:string;title:string;source_type:string;audience:Audience;status:string;created_at:string};
+type KnowledgeRow = LegacyKnowledgeRow & {description:string|null;source_reference:string|null;revision_of:string|null;extracted_text:string|null};
+function missingKnowledgeSchema(error: {code?: string; message?: string} | null) {
+  return !!error && ["42703", "PGRST204"].includes(error.code || "") &&
+    /description|source_reference|revision_of|extracted_text/.test(error.message || "");
+}
+function missingIndexRpc(error: {code?: string; message?: string} | null) {
+  return !!error && ["42883", "PGRST202"].includes(error.code || "") &&
+    (error.message || "").includes("knowledge_index_status");
+}
+async function requireKnowledgeMigration(access: Awaited<ReturnType<typeof authorize>>) {
+  const { error } = await access.admin.from("knowledge_docs").select("id,description,source_reference,revision_of,extracted_text").limit(0);
+  if (error) throw new Error("Knowledge schema is not ready for changes.");
+  const result = await access.admin.rpc("knowledge_index_status", {p_doc_ids: []});
+  if (result.error) throw new Error("Knowledge indexing is not ready for changes.");
+}
+async function readDoc(access: Awaited<ReturnType<typeof authorize>>, id: string, allowLegacy = false) {
   validateId(id);
-  const { data, error } = await access.admin.from("knowledge_docs")
-    .select("id,title,source_type,audience,status,created_at,description,source_reference,revision_of,extracted_text").eq("id", id).maybeSingle();
-  if (error || !data || (data.audience === "admin" && !access.canReadAdmin)) {
+  const result = await access.admin.from("knowledge_docs")
+    .select(MODERN_FIELDS).eq("id", id).maybeSingle();
+  let data = result.data as unknown as KnowledgeRow | null;
+  let error = result.error;
+  if (allowLegacy && missingKnowledgeSchema(error)) {
+    const legacy = await access.admin.from("knowledge_docs").select(LEGACY_FIELDS).eq("id", id).maybeSingle();
+    error = legacy.error;
+    data = legacy.data ? {...(legacy.data as LegacyKnowledgeRow), description:null, source_reference:null, revision_of:null, extracted_text:null} : null;
+  }
+  if (error || !data || !["public", "staff", "admin"].includes(data.audience) || (data.audience === "admin" && !access.canReadAdmin)) {
     throw new Error("Document not found or not permitted.");
   }
   return data;
 }
 
 export async function listKnowledgeDocuments() {
-  const access = await authorize("canView");
-  let query = access.admin.from("knowledge_docs")
-    .select("id,title,source_type,audience,status,created_at,description,source_reference,revision_of")
-    .order("created_at", { ascending: false });
-  if (!access.canReadAdmin) query = query.in("audience", ["public", "staff"]);
-  const { data, error } = await query;
-  if (error) throw new Error("Knowledge documents could not be loaded.");
-  const docs = data ?? [];
-  if (!docs.length) return [];
-  const states: Array<{doc_id:string;total_chunks:number;indexed_chunks:number;pending_jobs:number;failed_jobs:number;approved_chunks:number}> = [];
-  for (let i = 0; i < docs.length; i += 50) {
-    const { data: status, error: statusError } = await access.admin.rpc("knowledge_index_status", {
-      p_doc_ids: docs.slice(i,i+50).map(doc=>doc.id),
-    });
-    if (statusError) throw new Error("Index status unavailable. Verify the knowledge migration.");
-    states.push(...(status ?? []));
+  const actor = await authorizeActor("canView");
+  // Legacy metadata is already covered by staff-only RLS. Select this route
+  // only for the specific missing-column error, not a failed permission check.
+  const schemaProbe = await actor.session.from("knowledge_docs").select("id,description,source_reference,revision_of,extracted_text").limit(0);
+  if (missingKnowledgeSchema(schemaProbe.error)) {
+    let query = actor.session.from("knowledge_docs").select(LEGACY_FIELDS).order("created_at", {ascending:false});
+    if (!actor.canReadAdmin) query = query.in("audience", ["public","staff"]);
+    const legacy = await query;
+    if (legacy.error) throw new Error("Knowledge documents could not be loaded.");
+    const documents = ((legacy.data ?? []) as unknown as LegacyKnowledgeRow[])
+      .filter(doc => ["public","staff","admin"].includes(doc.audience) && (doc.audience !== "admin" || actor.canReadAdmin))
+      .map(doc => ({...doc,description:null,source_reference:null,revision_of:null,index:null}));
+    return {migrationReady:false,documents};
   }
-  return docs.map(doc => ({...doc,index:states.find(s=>s.doc_id===doc.id) ?? null}));
+  const access = {...actor,admin:createAdminClient()};
+  const readList = (fields: string) => {
+    let query = access.admin.from("knowledge_docs").select(fields).order("created_at", { ascending: false });
+    if (!access.canReadAdmin) query = query.in("audience", ["public", "staff"]);
+    return query;
+  };
+  const modern = await readList(MODERN_FIELDS);
+  let docs = (modern.data ?? []) as unknown as KnowledgeRow[];
+  let migrationReady = true;
+  if (modern.error) {
+    if (!missingKnowledgeSchema(modern.error)) throw new Error("Knowledge documents could not be loaded.");
+    const legacy = await readList(LEGACY_FIELDS);
+    if (legacy.error) throw new Error("Knowledge documents could not be loaded.");
+    docs = ((legacy.data ?? []) as unknown as LegacyKnowledgeRow[]).map(doc => ({...doc,description:null,source_reference:null,revision_of:null,extracted_text:null}));
+    migrationReady = false;
+  }
+  // Never infer publication or index readiness from legacy active status.
+  docs = docs.filter(doc => ["public", "staff", "admin"].includes(doc.audience) && (doc.audience !== "admin" || access.canReadAdmin));
+  const states: Array<{doc_id:string;total_chunks:number;indexed_chunks:number;pending_jobs:number;failed_jobs:number;approved_chunks:number}> = [];
+  if (migrationReady) {
+    for (let i = 0; i < Math.max(1, docs.length); i += 50) {
+      const { data: status, error: statusError } = await access.admin.rpc("knowledge_index_status", {
+        p_doc_ids: docs.slice(i,i+50).map(doc=>doc.id),
+      });
+      if (statusError) {
+        if (!missingIndexRpc(statusError)) throw new Error("Index status unavailable.");
+        migrationReady = false;
+        break;
+      }
+      states.push(...(status ?? []));
+    }
+  }
+  // Do not return extracted_text in the listing.
+  return {migrationReady, documents:docs.map(({extracted_text: _text,...doc}) => ({...doc,index:migrationReady ? states.find(s=>s.doc_id===doc.id) ?? null : null}))};
 }
 
 export async function viewKnowledgeDocument(id: string) {
-  const access = await authorize("canView");
-  const doc = await readDoc(access, id);
+  validateId(id);
+  const actor = await authorizeActor("canView");
+  const probe = await actor.session.from("knowledge_docs").select("id,description,source_reference,revision_of,extracted_text").limit(0);
+  let doc: KnowledgeRow;
+  let access: Awaited<ReturnType<typeof authorize>>;
+  if (missingKnowledgeSchema(probe.error)) {
+    const legacy = await actor.session.from("knowledge_docs").select(LEGACY_FIELDS).eq("id",id).maybeSingle();
+    const row = legacy.data as unknown as LegacyKnowledgeRow | null;
+    if (legacy.error || !row || !["public","staff","admin"].includes(row.audience) || (row.audience === "admin" && !actor.canReadAdmin)) {
+      console.warn("Knowledge view denied", {stage:"legacy-metadata",code:legacy.error?.code?.match(/^[A-Z0-9_]{1,20}$/)?.[0] ?? "not-found"});
+      throw new Error("Document not found or not permitted.");
+    }
+    doc = {...row,description:null,source_reference:null,revision_of:null,extracted_text:null};
+    // Bounded compatibility only for frozen public references. The reader
+    // independently verifies the authenticated user and the current document.
+    if (doc.audience === "public" && doc.status === "active" && LEGACY_PUBLIC_IDS.has(id)) {
+      const {data:{session}} = await actor.session.auth.getSession();
+      const base = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/+$/, "");
+      const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+      if (!session?.access_token || !base || !anon) throw new Error("Document management permission required.");
+      const response = await fetch(base + "/functions/v1/knowledge-legacy-reader", {
+        method:"POST", headers:{"Content-Type":"application/json",apikey:anon,Authorization:"Bearer "+session.access_token},
+        body:JSON.stringify({id}),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(30000),
+      });
+      if (!response.ok) throw new Error("The indexed document text could not be loaded.");
+      const payload = await response.json();
+      const recovered = payload?.chunks;
+      if (!Array.isArray(recovered) || recovered.length < 1 || recovered.length > 5 ||
+          recovered.some(c=>!Number.isInteger(c?.chunk_index)||typeof c?.content!=="string")) throw new Error("The indexed document text could not be loaded.");
+      return assembleKnowledgeDocument(doc,recovered);
+    }
+    access = {...actor,admin:createAdminClient()};
+  } else {
+    access = {...actor,admin:createAdminClient()};
+    doc = await readDoc(access,id,false);
+  }
   const chunks: Array<{ chunk_index: number; content: string }> = [];
   for (let offset = 0; ; offset += 200) {
     const { data, error } = await access.admin.from("knowledge_chunks")
       .select("chunk_index,content").eq("doc_id", id).order("chunk_index", { ascending: true })
       .range(offset, offset + 199);
-    if (error) throw new Error("The indexed document text could not be loaded.");
+    if (error) {
+      console.warn("Knowledge view failed", {stage:"stored-text",code:error.code?.match(/^[A-Z0-9_]{1,20}$/)?.[0] ?? "unknown"});
+      throw new Error("The indexed document text could not be loaded.");
+    }
     chunks.push(...(data ?? []));
     if (!data || data.length < 200) break;
     if (chunks.length > 2000) throw new Error("Document is too large for the in-app editor.");
   }
+  return assembleKnowledgeDocument(doc,chunks);
+}
+
+function assembleKnowledgeDocument(doc: KnowledgeRow,chunks: Array<{chunk_index:number;content:string}>) {
   // Original files are not stored by the legacy uploader. Reconstruct indexed
   // text, removing exact overlapping chunk boundaries where possible.
   let text = "";
@@ -89,8 +197,20 @@ export async function viewKnowledgeDocument(id: string) {
   return { ...doc, text: typeof doc.extracted_text === "string" ? doc.extracted_text : text, reconstructed: typeof doc.extracted_text !== "string", chunkCount: chunks.length };
 }
 
+export async function openKnowledgeDocument(id: string) {
+  try {
+    return {ok:true as const, document:await viewKnowledgeDocument(id)};
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    const safe = ["Invalid document ID.","Document management permission required.","Document not found or not permitted.","The indexed document text could not be loaded.","Document is too large for the in-app editor."].includes(message)
+      ? message : "The server could not access stored knowledge. Contact the system administrator.";
+    return {ok:false as const,error:safe};
+  }
+}
+
 export async function saveKnowledgeDraft(input: DraftInput) {
   const access = await authorize("canCreate");
+  await requireKnowledgeMigration(access);
   if (!input || typeof input.title !== "string" || typeof input.text !== "string" ||
       !["public", "staff", "admin"].includes(input.audience) ||
       !["txt", "md", "manual", "pdf", "docx"].includes(input.sourceType)) {
@@ -148,6 +268,7 @@ export async function saveKnowledgeDraft(input: DraftInput) {
 
 export async function setKnowledgeDocumentStatus(id: string, status: "active" | "archived", reviewed: boolean) {
   const access = await authorize("canApprove");
+  await requireKnowledgeMigration(access);
   const doc = await readDoc(access, id);
   // A revision may not archive an admin-only original unless the approver can see it.
   if (doc.revision_of) await readDoc(access, doc.revision_of);
@@ -163,6 +284,7 @@ export async function setKnowledgeDocumentStatus(id: string, status: "active" | 
 
 export async function retryKnowledgeIndex(id: string) {
   const access = await authorize("canEdit");
+  await requireKnowledgeMigration(access);
   await readDoc(access,id);
   const base = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "").replace(/\/+$/, "");
   if (!base || (process.env.NODE_ENV === "production" && !base.startsWith("https://"))) throw new Error("Knowledge indexing service is not configured.");

@@ -4,10 +4,11 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import {
   Upload, FileText, CheckCircle, Clock, Archive,
   Trash2, RefreshCw, Eye, AlertTriangle, BookOpen,
-  BarChart2, X, Pencil,
+  BarChart2, X, Pencil, Download,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { listKnowledgeDocuments, viewKnowledgeDocument, saveKnowledgeDraft, setKnowledgeDocumentStatus, retryKnowledgeIndex } from "./actions";
+import { createKnowledgeWord } from "./word-export";
+import { listKnowledgeDocuments, viewKnowledgeDocument, openKnowledgeDocument, saveKnowledgeDraft, setKnowledgeDocumentStatus, retryKnowledgeIndex } from "./actions";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -26,9 +27,9 @@ interface AuditLog {
   id: string;
   query_text: string;
   response_text: string;
-  model_used: string;
-  latency_ms: number;
-  flagged: boolean;
+  model_used: string | null;
+  latency_ms: number | null;
+  flagged: boolean | null;
   flag_reason: string | null;
   created_at: string;
 }
@@ -51,6 +52,7 @@ export default function KnowledgePage() {
   const supabase = useMemo(() => createClient(), []);
 
   const [docs, setDocs] = useState<KnowledgeDoc[]>([]);
+  const [migrationReady, setMigrationReady] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [activeTab, setActiveTab] = useState<"docs" | "audit">("docs");
   const [uploading, setUploading] = useState(false);
@@ -62,9 +64,16 @@ export default function KnowledgePage() {
   const [revisionOf, setRevisionOf] = useState<string | undefined>();
   const [viewing, setViewing] = useState<Awaited<ReturnType<typeof viewKnowledgeDocument>> | null>(null);
   const [openingDoc, setOpeningDoc] = useState<string | null>(null);
+  const [exportError, setExportError] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [statusBusy, setStatusBusy] = useState<string | null>(null);
   const [auditLoading, setAuditLoading] = useState(true);
   const [auditError, setAuditError] = useState("");
+  const [auditLastUpdated, setAuditLastUpdated] = useState<Date | null>(null);
+  const [auditReviewOnly, setAuditReviewOnly] = useState(false);
+  const [auditDraft, setAuditDraft] = useState(false);
+  const [auditDraftVerified, setAuditDraftVerified] = useState(false);
+  const auditInFlight = useRef(false);
 
   // Upload form state
   const [title, setTitle] = useState("");
@@ -81,28 +90,52 @@ export default function KnowledgePage() {
     setRefreshing(true);
     setListError("");
     try {
-      setDocs(await listKnowledgeDocuments() as KnowledgeDoc[]);
-    } catch (error) {
-      setListError(error instanceof Error ? error.message : "Could not load documents.");
+      const result = await listKnowledgeDocuments();
+      setDocs(result.documents as KnowledgeDoc[]);
+      setMigrationReady(result.migrationReady);
+    } catch {
+      setMigrationReady(false);
+      setDocs([]);
+      setListError("Knowledge documents could not be loaded. Check document permissions and server configuration, then retry.");
     } finally { setRefreshing(false); }
   }, []);
 
   const loadAuditLogs = useCallback(async () => {
+    if (auditInFlight.current) return;
+    auditInFlight.current = true;
     setAuditLoading(true);
-    setAuditError("");
     try {
       const { data, error } = await supabase.from("ai_audit_logs")
-        .select("*").order("created_at", { ascending: false }).limit(50);
+        .select("id,query_text,response_text,model_used,latency_ms,flagged,flag_reason,created_at")
+        .order("created_at", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false }).limit(50);
       if (error) throw error;
       setAuditLogs(data ?? []);
-    } catch { setAuditError("AI audit logs could not be loaded."); }
-    finally { setAuditLoading(false); }
+      setAuditLastUpdated(new Date());
+      setAuditError("");
+    } catch { setAuditError("Refresh failed. Previously loaded records may be stale."); }
+    finally { auditInFlight.current = false; setAuditLoading(false); }
   }, [supabase]);
 
   useEffect(() => {
     loadDocs();
     loadAuditLogs();
   }, [loadDocs, loadAuditLogs]);
+
+  // Poll only when the audit tab is visible. No new database grants.
+  useEffect(() => {
+    if (activeTab !== "audit") return;
+    const refreshVisible = () => { if (document.visibilityState === "visible") void loadAuditLogs(); };
+    refreshVisible();
+    const timer = window.setInterval(refreshVisible, 15000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    window.addEventListener("focus", refreshVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+      window.removeEventListener("focus", refreshVisible);
+    };
+  }, [activeTab, loadAuditLogs]);
 
   // ── Upload flow ───────────────────────────────────────────────────────────
 
@@ -158,14 +191,30 @@ export default function KnowledgePage() {
   const clearForm = () => {
     setTitle(""); setDescription(""); setSourceReference(""); setTextContent(""); setSourceType("txt"); setAudience("public");
     setRevisionOf(undefined);
+    setAuditDraft(false); setAuditDraftVerified(false);
     if (fileRef.current) fileRef.current.value = "";
   };
 
+  // Start with a blank, human-authored FAQ. Never copy a resident message, response, or audit ID into knowledge.
+  const beginAuditDraft = () => {
+    if (uploading || fileReading || openingDoc !== null) return;
+    if ((title.trim() || textContent.trim() || description.trim() || sourceReference.trim()) && !window.confirm("Discard the unsaved document and start a verified FAQ draft?")) return;
+    clearForm();
+    setSourceType("manual"); setAudience("staff");
+    setAuditDraft(true); setUploadError(""); setUploadSuccess("");
+    setActiveTab("docs");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   const openDocument = async (id: string, edit: boolean) => {
-    setOpeningDoc(id); setUploadError(""); setUploadSuccess("");
+    if (edit && !migrationReady) return;
+    setOpeningDoc(id); setUploadError(""); setUploadSuccess(""); setExportError("");
     try {
-      const doc = await viewKnowledgeDocument(id);
+      const result = await openKnowledgeDocument(id);
+      if (!result.ok) { setUploadError(result.error); return; }
+      const doc = result.document;
       if (!edit) { setViewing(doc); return; }
+      setAuditDraft(false); setAuditDraftVerified(false);
       setRevisionOf(doc.id);
       setTitle(doc.title);
       setDescription(doc.description || "");
@@ -182,9 +231,47 @@ export default function KnowledgePage() {
     } finally { setOpeningDoc(null); }
   };
 
+  const downloadWord = async () => {
+    if (!viewing?.text || exporting) return;
+    setExportError(""); setExporting(true);
+    try {
+      const data = await createKnowledgeWord(viewing);
+      const url = URL.createObjectURL(new Blob([data], {type:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = (viewing.title.replace(/[^\p{L}\p{N} ._-]/gu,"_").slice(0,100) || "knowledge") + ".docx";
+      document.body.appendChild(anchor); anchor.click(); anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setExportError("The Word copy could not be generated. Please retry."); }
+    finally { setExporting(false); }
+  };
+
+  const printDocument = () => {
+    if (!viewing?.text) return;
+    const popup = window.open("", "_blank", "width=900,height=800");
+    if (!popup) { setExportError("Allow pop-ups to open the printable document."); return; }
+    popup.opener = null;
+    const d = popup.document;
+    d.title = viewing.title;
+    const style = d.createElement("style");
+    style.textContent = "@page{size:A4;margin:20mm}body{margin:32px auto;max-width:760px;padding:24px;color:#172033;font:16px/1.65 Georgia,serif}h1{font:700 24px/1.3 Arial,sans-serif}p.notice{font:12px/1.5 Arial,sans-serif;color:#475569;border-bottom:1px solid #cbd5e1;padding-bottom:12px}article{white-space:pre-wrap;overflow-wrap:anywhere}button{font:14px Arial;padding:10px;margin-bottom:16px}@media print{body{margin:0;padding:0;max-width:none}button{display:none}}";
+    d.head.appendChild(style);
+    const button = d.createElement("button"); button.textContent = "Print / Save as PDF"; button.addEventListener("click",()=>popup.print());
+    const title = d.createElement("h1"); title.textContent = viewing.title;
+    const notice = d.createElement("p"); notice.className="notice"; notice.textContent = viewing.reconstructed ? "Reconstructed stored knowledge text — not the original signed or uploaded document." : "Saved extracted knowledge text — not the original uploaded document.";
+    const content = d.createElement("article"); content.textContent = viewing.text;
+    d.body.replaceChildren(button,title,notice,content);
+    if (viewing.source_reference) { const source = d.createElement("p"); source.textContent = "Source: " + viewing.source_reference; d.body.appendChild(source); }
+  };
+
   const handleUpload = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!migrationReady) return;
     setUploadError(""); setUploadSuccess("");
+    if (auditDraft && (!sourceReference.trim() || !auditDraftVerified)) {
+      setUploadError("Add an official source and confirm that the FAQ is verified and contains no resident personal information.");
+      return;
+    }
     if (!title.trim() || !textContent.trim()) {
       setUploadError("Please provide a title and document content.");
       return;
@@ -204,6 +291,7 @@ export default function KnowledgePage() {
   };
 
   const updateStatus = async (docId: string, status: "active" | "archived") => {
+    if (!migrationReady) return;
     const reviewed = status === "active" && window.confirm(
       "Have you verified the original source and jurisdiction? This is Barangay Tandang Sora (Poblacion), Butuan City — NOT Quezon City. Do not activate an unverified policy or general web article. For legal guidance, publish a reviewed official source in Documents > Ate Sora Sources."
     );
@@ -218,6 +306,7 @@ export default function KnowledgePage() {
   };
 
   const retryIndex = async (id: string) => {
+    if (!migrationReady) return;
     setStatusBusy(id); setUploadError(""); setUploadSuccess("");
     try {
       await retryKnowledgeIndex(id);
@@ -229,13 +318,18 @@ export default function KnowledgePage() {
 
   // ── Stats ─────────────────────────────────────────────────────────────────
 
+  const measuredAudits = auditLogs.filter(l => typeof l.latency_ms === "number" && Number.isFinite(l.latency_ms) && l.latency_ms > 0);
+  const needsReview = (l: AuditLog) => l.flagged === true || /fallback|unknown-provider|audit-recovery/i.test(l.model_used ?? "") || /^(?:AGENT|BACKEND)_AUDIT_RECOVERY$/.test(l.query_text);
+  const reviewCount = auditLogs.filter(needsReview).length;
+  const displayedAuditLogs = auditReviewOnly ? auditLogs.filter(needsReview) : auditLogs;
+  const pht = (value: string | Date) => (typeof value === "string" ? new Date(value) : value).toLocaleString("en-PH", { timeZone: "Asia/Manila" });
   const stats = {
     total: docs.length,
     active: docs.filter((d) => d.status === "active").length,
     flagged: auditLogs.filter((l) => l.flagged).length,
-    avgLatency: auditLogs.length
-      ? Math.round(auditLogs.reduce((a, l) => a + l.latency_ms, 0) / auditLogs.length)
-      : 0,
+    avgLatency: measuredAudits.length
+      ? Math.round(measuredAudits.reduce((a, l) => a + (l.latency_ms ?? 0), 0) / measuredAudits.length)
+      : null,
   };
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -266,10 +360,10 @@ export default function KnowledgePage() {
       {/* Stats row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         {[
-          { label: "Total Docs", value: stats.total, icon: FileText, color: "text-blue-600 bg-blue-50" },
-          { label: "Active Docs", value: stats.active, icon: CheckCircle, color: "text-green-600 bg-green-50" },
-          { label: "Flagged Queries", value: stats.flagged, icon: AlertTriangle, color: "text-red-600 bg-red-50" },
-          { label: "Avg Latency", value: `${stats.avgLatency}ms`, icon: BarChart2, color: "text-purple-600 bg-purple-50" },
+          { label: "Total Docs", value: listError || refreshing ? "—" : stats.total, icon: FileText, color: "text-blue-600 bg-blue-50" },
+          { label: "Active Docs", value: listError || refreshing ? "—" : stats.active, icon: CheckCircle, color: "text-green-600 bg-green-50" },
+          { label: "Flagged (last 50)", value: auditError || (auditLoading && !auditLastUpdated) ? "—" : stats.flagged, icon: AlertTriangle, color: "text-red-600 bg-red-50" },
+          { label: "Avg Latency", value: auditError || stats.avgLatency === null ? "—" : `${stats.avgLatency}ms`, icon: BarChart2, color: "text-purple-600 bg-purple-50" },
         ].map(({ label, value, icon: Icon, color }) => (
           <div key={label} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4 flex items-center gap-3">
             <div className={`h-10 w-10 rounded-xl flex items-center justify-center ${color}`}>
@@ -308,10 +402,16 @@ export default function KnowledgePage() {
           <div className="lg:col-span-2">
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
               <h2 className="text-sm font-bold text-gray-800 flex items-center gap-2">
-                <Upload className="h-4 w-4 text-blue-500" /> {revisionOf ? "Edit Knowledge Document — New Draft Revision" : "Upload Knowledge Document"}
+                <Upload className="h-4 w-4 text-blue-500" /> {revisionOf ? "Edit Knowledge Document — New Draft Revision" : auditDraft ? "Create Verified FAQ Draft" : "Upload Knowledge Document"}
               </h2>
 
               <form onSubmit={handleUpload} className="space-y-3">
+                {auditDraft && <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900 space-y-2">
+                  <p>Write a general question and a verified answer using an official barangay or city source. No resident conversation or AI answer is copied. This remains a draft until indexing and separate approval.</p>
+                  <label className="flex items-start gap-2"><input type="checkbox" checked={auditDraftVerified} onChange={e=>setAuditDraftVerified(e.target.checked)} className="mt-0.5" /> I verified the official source and removed names, contact details, IDs, addresses and other private resident information.</label>
+                  <button type="button" onClick={clearForm} className="font-bold underline">Cancel FAQ draft</button>
+                  {!migrationReady && <p>Saving is unavailable until the knowledge database upgrade is complete.</p>}
+                </div>}
                 {revisionOf && <div className="rounded-lg bg-blue-50 p-3 text-xs text-blue-800">Editing creates a new private draft, preserving the original until you approve the revision. <button type="button" onClick={clearForm} className="ml-2 font-bold underline">Cancel edit</button></div>}
                 <div>
                   <label htmlFor="knowledge-title" className="text-xs font-semibold text-gray-600 mb-1 block">Document Title *</label>
@@ -405,7 +505,7 @@ export default function KnowledgePage() {
 
                 <button
                   type="submit"
-                  disabled={uploading || fileReading}
+                  disabled={!migrationReady || uploading || fileReading || refreshing || (auditDraft && (!auditDraftVerified || !sourceReference.trim()))}
                   className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-all shadow flex items-center justify-center gap-2"
                 >
                   {uploading ? (
@@ -420,7 +520,8 @@ export default function KnowledgePage() {
 
           {/* Documents list */}
           <div className="lg:col-span-3 space-y-3">
-            <h2 className="text-sm font-bold text-gray-800">Knowledge Documents ({docs.length})</h2>
+            <h2 className="text-sm font-bold text-gray-800">Knowledge Documents ({listError || refreshing ? "—" : docs.length})</h2>
+            {!refreshing && !listError && !migrationReady && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Existing public legacy references can be opened through a read-only recovery reader. Editing and indexing require the database upgrade. Index status is unverified; uploads, revisions, re-indexing and publication are paused until the database upgrade is complete.</div>}
             {listError ? <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{listError} <button type="button" onClick={loadDocs} className="font-bold underline">Retry</button></div> : refreshing && docs.length === 0 ? (
               <div role="status" aria-busy="true" className="space-y-3"><span className="text-sm text-gray-500">Loading knowledge documents…</span>{Array.from({length:5},(_,i)=><div key={i} className="h-20 rounded-2xl bg-gray-200 motion-safe:animate-pulse" />)}</div>
             ) : docs.length === 0 ? (
@@ -468,18 +569,18 @@ export default function KnowledgePage() {
                         className="inline-flex items-center gap-1 rounded-lg border border-gray-200 p-2 text-xs disabled:opacity-50" title="View indexed text">
                         <Eye className="h-3.5 w-3.5" /> {openingDoc === doc.id ? "Loading…" : "View"}
                       </button>
-                      <button type="button" disabled={openingDoc !== null || uploading} onClick={() => openDocument(doc.id, true)}
+                      <button type="button" disabled={!migrationReady || openingDoc !== null || uploading} onClick={() => openDocument(doc.id, true)}
                         className="inline-flex items-center gap-1 rounded-lg border border-gray-200 p-2 text-xs disabled:opacity-50" title="Edit as draft revision">
                         <Pencil className="h-3.5 w-3.5" /> Edit
                       </button>
-                      <button type="button" disabled={statusBusy !== null || !doc.index?.total_chunks} onClick={()=>retryIndex(doc.id)}
+                      <button type="button" disabled={!migrationReady || statusBusy !== null || !doc.index?.total_chunks} onClick={()=>retryIndex(doc.id)}
                         className="inline-flex items-center gap-1 rounded-lg border border-gray-200 p-2 text-xs disabled:opacity-50">
                         <RefreshCw className={`h-3.5 w-3.5 ${statusBusy===doc.id?"animate-spin":""}`} /> Re-index
                       </button>
-                      {doc.status === "active" && !!doc.index && doc.index.approved_chunks < doc.index.total_chunks && <button type="button" disabled={statusBusy!==null} onClick={()=>updateStatus(doc.id,"active")} className="rounded-lg border p-2 text-xs">Review &amp; Activate</button>}
+                      {doc.status === "active" && !!doc.index && doc.index.approved_chunks < doc.index.total_chunks && <button type="button" disabled={!migrationReady || statusBusy!==null} onClick={()=>updateStatus(doc.id,"active")} className="rounded-lg border p-2 text-xs">Review &amp; Activate</button>}
                       {doc.status === "active" ? (
                         <button
-                          disabled={statusBusy !== null}
+                          disabled={!migrationReady || statusBusy !== null}
                           onClick={() => updateStatus(doc.id, "archived")}
                           title="Archive"
                           className="h-8 w-8 rounded-lg bg-gray-50 hover:bg-gray-100 text-gray-500 flex items-center justify-center transition-all border border-gray-200"
@@ -488,7 +589,7 @@ export default function KnowledgePage() {
                         </button>
                       ) : (
                         <button
-                          disabled={statusBusy !== null}
+                          disabled={!migrationReady || statusBusy !== null}
                           onClick={() => updateStatus(doc.id, "active")}
                           title="Reactivate"
                           className="h-8 w-8 rounded-lg bg-green-50 hover:bg-green-100 text-green-600 flex items-center justify-center transition-all border border-green-200"
@@ -508,16 +609,31 @@ export default function KnowledgePage() {
       {/* ── AUDIT LOG TAB ─────────────────────────────────────────────────── */}
       {activeTab === "audit" && (
         <div className="space-y-3">
-          <h2 className="text-sm font-bold text-gray-800">
-            AI Audit Logs — Last 50 interactions
-          </h2>
-          {auditError ? <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-700">{auditError}</p> : auditLoading && auditLogs.length === 0 ? <div role="status" className="space-y-3"><p>Loading AI audit logs…</p>{Array.from({length: 4}, (_, i) => <div key={i} className="h-20 rounded-xl bg-gray-200 motion-safe:animate-pulse" />)}</div> : auditLogs.length === 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-gray-800">AI Audit Logs — Latest 50 saved interactions</h2>
+              <p className="mt-1 text-xs text-gray-500" role="status">{auditLoading ? "Refreshing…" : auditLastUpdated ? "Last refreshed: " + pht(auditLastUpdated) + " PHT" : "Not yet refreshed"} · Updates every 15 seconds while visible</p>
+            </div>
+            <button type="button" onClick={()=>void loadAuditLogs()} disabled={auditLoading} className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs font-medium disabled:opacity-50"><RefreshCw className="mr-1 inline h-3 w-3"/> Refresh logs</button>
+          </div>
+          <div className="rounded-xl border border-gray-200 bg-white p-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" aria-pressed={!auditReviewOnly} onClick={()=>setAuditReviewOnly(false)} className="rounded-lg border px-3 py-2 text-xs font-medium">All saved ({auditLogs.length})</button>
+              <button type="button" aria-pressed={auditReviewOnly} onClick={()=>setAuditReviewOnly(true)} className="rounded-lg border px-3 py-2 text-xs font-medium">Needs review ({reviewCount})</button>
+            </div>
+            <p className="text-xs text-gray-500">Use flagged or fallback responses to identify knowledge gaps. Review and anonymize recurring questions before publishing approved FAQ answers. Chat logs are not training data and are never automatically published. Only successfully persisted audit records appear here.</p>
+            <p className="text-xs text-gray-500">Latest saved interaction: {auditLogs[0]?.created_at ? pht(auditLogs[0].created_at) + " PHT" : "None recorded"} · Latency measured for {measuredAudits.length} of {auditLogs.length} records.</p>
+          </div>
+          {auditError && <p role="alert" className="rounded-xl bg-red-50 p-4 text-red-700">{auditError}</p>}
+          {auditLoading && auditLogs.length === 0 ? <div role="status" className="space-y-3"><p>Loading AI audit logs…</p>{Array.from({length: 4}, (_, i) => <div key={i} className="h-20 rounded-xl bg-gray-200 motion-safe:animate-pulse" />)}</div> : auditLogs.length === 0 ? (
             <div className="bg-white rounded-2xl border border-dashed border-gray-200 p-10 text-center text-gray-400">
               <Eye className="h-8 w-8 mx-auto mb-2 opacity-40" />
               <p className="text-sm">No audit logs yet. They appear after residents chat with the AI.</p>
             </div>
+          ) : displayedAuditLogs.length === 0 ? (
+            <p className="rounded-xl border border-gray-200 bg-white p-4 text-sm text-gray-500">No saved interactions match this review filter.</p>
           ) : (
-            auditLogs.map((log) => (
+            displayedAuditLogs.map((log) => (
               <div
                 key={log.id}
                 className={`bg-white rounded-2xl border shadow-sm p-4 space-y-2 ${
@@ -537,13 +653,17 @@ export default function KnowledgePage() {
                   </div>
                   <div className="flex items-center gap-2 shrink-0 text-[10px] text-gray-400">
                     <Clock className="h-3 w-3" />
-                    {log.latency_ms}ms
-                    <span>{new Date(log.created_at).toLocaleString()}</span>
+                    {typeof log.latency_ms === "number" && log.latency_ms > 0 ? `${log.latency_ms}ms` : "Not measured"}
+                    <span>{log.created_at ? pht(log.created_at) + " PHT" : "Unknown time"}</span>
                   </div>
                 </div>
-                <p className="text-xs text-gray-500 line-clamp-2 leading-relaxed">
-                  A: {log.response_text}
-                </p>
+                <p className="text-xs text-gray-500">Source / model: {log.model_used || "Unknown"}</p>
+                <details className="text-xs text-gray-600">
+                  <summary className="cursor-pointer font-medium">View full saved question and answer</summary>
+                  <p className="mt-2 whitespace-pre-wrap break-words">Q: {log.query_text}</p>
+                  <p className="mt-2 whitespace-pre-wrap break-words">A: {log.response_text}</p>
+                </details>
+                <button type="button" onClick={beginAuditDraft} disabled={uploading || fileReading || openingDoc !== null || !!auditError} className="rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700 disabled:opacity-50">Create verified FAQ draft</button>
                 {log.flagged && log.flag_reason && (
                   <p className="text-[10px] text-red-600 font-medium bg-red-100 px-2 py-1 rounded-lg flex items-center gap-1">
                     <AlertTriangle className="h-3 w-3 shrink-0" />
@@ -565,8 +685,20 @@ export default function KnowledgePage() {
             <p className="mt-3 text-xs text-gray-500">{viewing.reconstructed ? "Legacy indexed text reconstructed from stored chunks; original formatting may not be preserved." : "Complete saved extracted text."}</p>
             {viewing.description && <p className="mt-3 text-sm">{viewing.description}</p>}
             {viewing.source_reference && <p className="mt-2 text-xs break-all">Source: {viewing.source_reference}</p>}
-            <pre className="mt-4 whitespace-pre-wrap break-words rounded-xl bg-gray-50 p-4 text-sm">{viewing.text || "No indexed text is available for this document."}</pre>
-            <button type="button" onClick={() => openDocument(viewing.id, true)} disabled={openingDoc !== null} className="mt-4 rounded-lg bg-blue-600 px-4 py-2 text-white text-sm">Edit as Draft Revision</button>
+            <div className="mt-4 overflow-auto rounded-lg bg-slate-100 p-3 sm:p-6">
+              <article className="mx-auto min-h-[420px] max-w-[794px] rounded-sm bg-white p-6 text-slate-900 shadow-sm sm:p-10">
+                <p className="border-b border-slate-200 pb-3 text-xs font-semibold uppercase tracking-widest text-slate-500">Barangay Knowledge Reference</p>
+                <h3 className="mt-5 text-xl font-semibold leading-tight">{viewing.title}</h3>
+                <div className="mt-6 whitespace-pre-wrap break-words font-serif text-base leading-relaxed">{viewing.text || "No indexed text is available for this document."}</div>
+              </article>
+            </div>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+               <button type="button" onClick={printDocument} disabled={!viewing.text} className="rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50">Print / Save as PDF</button>
+               <button type="button" onClick={downloadWord} disabled={exporting || !viewing.text} className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50"><Download className="h-4 w-4"/>{exporting?"Preparing…":"Download editable Word (.docx)"}</button>
+               <button type="button" onClick={() => openDocument(viewing.id, true)} disabled={!migrationReady || openingDoc !== null} className="rounded-lg bg-blue-600 px-4 py-2 text-white text-sm disabled:opacity-50">Edit as Draft Revision</button>
+             </div>
+             {!migrationReady && <p className="mt-2 text-xs text-gray-600">You can edit the downloaded Word copy locally. Saving a new indexed revision requires the database upgrade.</p>}
+             {exportError && <p role="alert" className="mt-2 text-sm text-red-600">{exportError}</p>}
           </div>
         </div>
       )}

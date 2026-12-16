@@ -347,7 +347,10 @@ export async function approveResident(residentId: string): Promise<{ success: bo
 
   const adminClient = createAdminClient();
   const { data: authAccount, error: lookupError } = await adminClient.auth.admin.getUserById(target.user_id);
-  if (lookupError || !authAccount?.user) throw new Error("Unable to locate the linked authentication account.");
+  if (lookupError || !authAccount?.user) {
+    console.warn("Resident approval Auth lookup failed", {stage:"linked-auth",status:lookupError?.status ?? null,code:lookupError?.code?.match(/^[a-zA-Z0-9_]{1,50}$/)?.[0] ?? "not-found"});
+    throw new Error("Unable to locate the linked authentication account.");
+  }
   if (!target.email || authAccount.user.email?.trim().toLowerCase() !== target.email.trim().toLowerCase()) {
     throw new Error("Resident email does not match the linked authentication account.");
   }
@@ -419,6 +422,17 @@ export async function approveResident(residentId: string): Promise<{ success: bo
   });
 
   return { success: true };
+}
+
+export async function approveResidentWithResult(residentId: string) {
+  try {
+    const result = await approveResident(residentId);
+    return {ok:result.success as boolean,error:result.success ? null : "Resident approval did not complete."};
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    const safe = ["Unable to locate the linked authentication account.","Resident email does not match the linked authentication account.","Only linked pending or verified residents can be activated.","Cannot review your own account or an unknown resident","Account activation failed. Please retry approval or contact an administrator.","Account activation failed and approval could not be reverted. Contact an administrator.","Insufficient permissions: canApprove on residents required","Not authenticated"].includes(message) ? message : "Resident approval could not be completed. Contact the system administrator.";
+    return {ok:false,error:safe};
+  }
 }
 
 export async function rejectResident(residentId: string, reason?: string): Promise<{ success: boolean }> {
