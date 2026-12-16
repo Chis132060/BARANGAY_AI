@@ -39,3 +39,6 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## Read-only inventory artifact
 - Saved individual metadata findings for all 31 existing documents in docs/knowledge/existing-knowledge-audit-2026-12-16.json. Modern Gemini and local embedding tables have zero rows; all 38 chunks have keyword vectors. Catalog has 29 published, verification-dated entries; exact title+file URL links: 29. No changes to existing knowledge or resident records.
+
+## Official source acquisition
+- Expanded discovery manifest from 7 to 26 document identities; RA 11032 and RA 11313 marked already present. All remain unapproved as complete imports. Added official government alternative URLs for two laws, bounded HTTPS collection, byte checksums, candidate extraction and offline tests. Existing Python CI job now attempts retrieval and publishes actual original-byte artifacts and per-source failure evidence. Collection is not legal review, activation, or ingestion. No production writes. 0/100 imported until verified records actually exist.

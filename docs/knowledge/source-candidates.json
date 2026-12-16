@@ -10,7 +10,11 @@
     "complete_verified": false,
     "approved_for_import": false,
     "duplicate_checked": false,
-    "legal_status_review": "Pending full document and amendment review"
+    "legal_status_review": "Pending full document and amendment review",
+    "alternative_urls": [
+      "https://www.erc.gov.ph/Design/images/gad/20220604-RA-11861-RRD.pdf",
+      "https://pcw.gov.ph/republic-act-no-11861-expanded-solo-parents-welfare-act/"
+    ]
   },
   {
     "number": "RA 11032",
@@ -23,7 +27,8 @@
     "complete_verified": false,
     "approved_for_import": false,
     "duplicate_checked": false,
-    "legal_status_review": "Pending full document and amendment review"
+    "legal_status_review": "Pending full document and amendment review",
+    "duplicate_existing": true
   },
   {
     "number": "RA 11313",
@@ -35,7 +40,8 @@
     "complete_verified": false,
     "approved_for_import": false,
     "duplicate_checked": false,
-    "legal_status_review": "Pending full document and amendment review"
+    "legal_status_review": "Pending full document and amendment review",
+    "duplicate_existing": true
   },
   {
     "number": "IRR RA 11861",
@@ -76,6 +82,229 @@
     "category": "family",
     "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/11/42362",
     "source_evidence": "Official Supreme Court E-Library search result matched document identity; direct full-page retrieval failed.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "RA 11916",
+    "title": "Increased Social Pension for Indigent Senior Citizens",
+    "category": "rights",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/95598",
+    "enactment_date": "2022-07-30",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "IRR RA 11916",
+    "title": "Implementing Rules and Regulations of the Increased Social Pension Act",
+    "category": "rights",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/97058",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "RA 11223",
+    "title": "Universal Health Care Act",
+    "category": "health",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/86448",
+    "enactment_date": "2019-02-20",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "RA 11148",
+    "title": "Kalusugan at Nutrisyon ng Mag-Nanay Act",
+    "category": "health",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/86373",
+    "enactment_date": "2018-11-29",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "RA 11036",
+    "title": "Mental Health Act",
+    "category": "health",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/83255",
+    "enactment_date": "2018-06-20",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "RA 10630",
+    "title": "Strengthening the Juvenile Justice System",
+    "category": "family",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/58336",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "RA 11648",
+    "title": "Stronger Protection Against Rape and Sexual Exploitation and Abuse",
+    "category": "family",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/94255",
+    "enactment_date": "2022-03-04",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "RA 11862",
+    "title": "Expanded Anti-Trafficking in Persons Act of 2022",
+    "category": "family",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/95641",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "RA 11984",
+    "title": "No Permit, No Exam Prohibition Act",
+    "category": "welfare",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/97059",
+    "enactment_date": "2024-03-11",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review",
+    "alternative_urls": [
+      "https://ldr.senate.gov.ph/sites/default/files/2026-05/20240311-RA-11984-FRM.pdf"
+    ]
+  },
+  {
+    "number": "RA 11596",
+    "title": "Prohibition of Child Marriage Act",
+    "category": "family",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/94025",
+    "enactment_date": "2021-12-10",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "RA 10627",
+    "title": "Anti-Bullying Act of 2013",
+    "category": "family",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/58226",
+    "enactment_date": "2013-09-12",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "RA 11982",
+    "title": "Expanded Centenarians Act",
+    "category": "rights",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/97012",
+    "enactment_date": "2024-02-26",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "IRR RA 11037",
+    "title": "Implementing Rules and Regulations of the National Feeding Program",
+    "category": "health",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/96470",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "RA 10754",
+    "title": "Expanded Benefits and Privileges for Persons with Disability",
+    "category": "rights",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/66527",
+    "enactment_date": "2016-03-23",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "RA 11642",
+    "title": "Domestic Administrative Adoption and Alternative Child Care Act",
+    "category": "family",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/94036",
+    "enactment_date": "2022-01-06",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "IRR RA 11642",
+    "title": "Implementing Rules and Regulations of the Domestic Administrative Adoption and Alternative Child Care Act",
+    "category": "family",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/96120",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "IRR RA 11315",
+    "title": "Implementing Rules and Regulations of the Community-Based Monitoring System Act",
+    "category": "governance",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/97626",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "IRR RA 11596",
+    "title": "Implementing Rules and Regulations of the Prohibition of Child Marriage Act",
+    "category": "family",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/96305",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
+    "complete_verified": false,
+    "approved_for_import": false,
+    "duplicate_checked": false,
+    "legal_status_review": "Pending full document and amendment review"
+  },
+  {
+    "number": "IRR RA 11930",
+    "title": "Implementing Rules and Regulations of the Anti-Online Sexual Abuse or Exploitation of Children Act",
+    "category": "family",
+    "source_url": "https://elibrary.judiciary.gov.ph/thebookshelf/showdocs/2/97582",
+    "source_evidence": "Official Supreme Court E-Library indexed document identity; full original bytes and legal review remain pending.",
     "complete_verified": false,
     "approved_for_import": false,
     "duplicate_checked": false,
