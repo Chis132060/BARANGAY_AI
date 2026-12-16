@@ -60,13 +60,13 @@ class HybridRetriever:
             return []
         try:
             chunks = self.supabase.table("knowledge_chunks").select(
-                "id,doc_id,audience,publication_status,effective_from,expires_at,barangay_id"
+                "id,doc_id,audience,publication_status,effective_from,expires_at,barangay_id,metadata"
             ).in_("id", ids).execute().data or []
             doc_ids = list({str(chunk["doc_id"]) for chunk in chunks if chunk.get("doc_id")})
             if not doc_ids:
                 return []
             parents = self.supabase.table("knowledge_docs").select(
-                "id,audience,status"
+                "id,audience,status,title,source_reference,file_url"
             ).in_("id", doc_ids).execute().data or []
             allowed_docs = {str(doc["id"]) for doc in parents
                             if doc.get("audience") == "public" and doc.get("status") == "active"}
@@ -87,8 +87,17 @@ class HybridRetriever:
                 and current(chunk.get("effective_from"), True)
                 and current(chunk.get("expires_at"), False)
             }
-            return [{**row, "doc_id": allowed_chunks[str(row.get("id") or row.get("chunk_id"))]}
-                    for row in rows if str(row.get("id") or row.get("chunk_id")) in allowed_chunks]
+            parent_by_id={str(d["id"]):d for d in parents}
+            chunk_by_id={str(c["id"]):c for c in chunks}
+            result=[]
+            for row in rows:
+                cid=str(row.get("id") or row.get("chunk_id"))
+                if cid not in allowed_chunks: continue
+                doc_id=allowed_chunks[cid]
+                parent=parent_by_id[doc_id]
+                result.append({**row,"doc_id":doc_id,"metadata":chunk_by_id[cid].get("metadata"),
+                    "document_title":parent.get("title"),"document_source":parent.get("source_reference") or parent.get("file_url")})
+            return result
         except Exception:
             logger.warning("Could not verify current knowledge visibility; retrieval failed closed.")
             return []

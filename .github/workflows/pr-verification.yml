@@ -94,6 +94,10 @@ jobs:
         env:
           PYTHONPATH: apps/api
         run: python -m unittest discover -s apps/api/tests -p test_original_job_worker.py -v
+      - name: Test document claim evidence and citation labels
+        env:
+          PYTHONPATH: apps/api
+        run: python -m unittest discover -s apps/api/tests -p test_claim_evidence.py -v
       - name: Test embedding repair dry-run safety
         run: python -m unittest discover -s tests/embedding_repair -v
       - name: Set up Java for real OpenDataLoader extraction

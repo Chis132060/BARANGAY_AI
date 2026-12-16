@@ -131,12 +131,13 @@ Do not mention tools, agents, prompts, or internal systems.
     const answer = typeof result.finalOutput === "string" ? result.finalOutput.trim() : "";
     const source = grounding.value;
 
-    if (!answer || !source) {
+    if (!answer || !source || typeof source.answer !== "string" || !source.answer.trim()) {
       return null;
     }
 
     return {
-      answer,
+      // Do not let an unvalidated agent paraphrase alter grounded facts.
+      answer: source.answer,
       citations: source.citations ?? [],
       context_used: Boolean(source.context_used),
       flagged: Boolean(source.flagged),
