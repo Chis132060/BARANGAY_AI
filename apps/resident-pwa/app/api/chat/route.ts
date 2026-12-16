@@ -7,6 +7,8 @@ import { isPolicyQuestion, getVerifiedPolicyAnswer, isServiceInformationQuestion
 import { getVerifiedResidentConcernAnswer, getOfflineConversationReply, isWelfareSupportQuestion } from "@/lib/ai/resident-concern-grounding";
 import { getResidentChatMemory, isChatMemoryQuestion, buildSavedConversationRecall, resolvePolicyFollowup } from "@/lib/ai/sora-chat-memory";
 
+import { writeFallbackAudit } from "@/lib/ai/chat-audit";
+
 export const runtime = "nodejs";
 
 // Fail closed for distributed deployments unless a shared limiter is configured.
@@ -24,33 +26,8 @@ async function checkRateLimit(supabase: any, userId: string | null): Promise<boo
   return data === true;
 }
 
-async function writeFallbackAudit(supabase: any, input: {
-  userId?: string | null;
-  sessionId?: string | null;
-  query: string;
-  answer: string;
-  citations: string[];
-  flagged?: boolean;
-  modelUsed?: string;
-  tokensPrompt?: number;
-  tokensCompletion?: number;
-}) {
-  const { error } = await supabase.from("ai_audit_logs").insert({
-    user_id: input.userId ?? null,
-    session_id: input.sessionId ?? null,
-    query_text: input.query,
-    response_text: input.answer,
-    retrieved_chunk_ids: [],
-    model_used: input.modelUsed ?? "local-policy-fallback",
-    ...(input.tokensPrompt !== undefined ? { tokens_prompt: input.tokensPrompt } : {}),
-    ...(input.tokensCompletion !== undefined ? { tokens_completion: input.tokensCompletion } : {}),
-    latency_ms: 0,
-    flagged: input.flagged ?? false,
-  });
-  return !error;
-}
-
 export async function POST(request: NextRequest) {
+  const startedAt = performance.now();
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
   const { data: { session } } = await supabase.auth.getSession();
@@ -110,6 +87,7 @@ export async function POST(request: NextRequest) {
   if (isChatMemoryQuestion(message)) {
     const answer = buildSavedConversationRecall(residentMemory, language, message);
     const auditRecorded = await writeFallbackAudit(supabase, {
+      startedAt,
       userId: user.id, sessionId,
       query: "RESIDENT_CHAT_MEMORY_RECALL", // don't copy private text into audit query
       answer: "[Resident-owned past chat recall returned; content not recorded in audit]", citations: [],
@@ -134,6 +112,7 @@ export async function POST(request: NextRequest) {
       const assistance = await getVerifiedResidentConcernAnswer(supabase, message, language);
       if (assistance) {
         const auditRecorded = await writeFallbackAudit(supabase, {
+      startedAt,
           userId: user.id, sessionId,
           query: "VERIFIED_WELFARE_GUIDANCE", // Do not store private financial-crisis description.
           answer: assistance.answer, citations: assistance.citations,
@@ -182,6 +161,7 @@ export async function POST(request: NextRequest) {
     const citations = catalogVerified
       ? (serviceDetails?.citations ?? ["App service catalog: " + faq.documentName]) : [];
     const auditRecorded = await writeFallbackAudit(supabase, {
+      startedAt,
       userId: user.id,
       sessionId,
       query: "SERVICE_FAQ:" + faq.id, // Do not store raw resident text for FAQ analytics.
@@ -214,7 +194,8 @@ export async function POST(request: NextRequest) {
   if (isPolicyQuestion(message)) {
     const grounded = await getVerifiedPolicyAnswer(supabase, message, language);
     const auditRecorded = await writeFallbackAudit(supabase, {
-      userId: user.id, sessionId, query: "POLICY_QUERY:" + message,
+      startedAt,
+      userId: user.id, sessionId, query: "POLICY_QUERY:" + (message.match(/\b\d{4}[-–—]\d{4}\b|\bRA\s*\d{3,6}\b/gi)?.slice(0,5).join(", ") || "general"),
       answer: grounded.answer, citations: grounded.citations,
       flagged: grounded.flagged, modelUsed: "verified-policy-registry/no-llm",
       tokensPrompt: 0, tokensCompletion: 0,
@@ -235,7 +216,8 @@ export async function POST(request: NextRequest) {
     const grounded = await getVerifiedServiceAnswer(supabase, message, language);
     if (grounded) {
       const auditRecorded = await writeFallbackAudit(supabase, {
-        userId: user.id, sessionId, query: "SERVICE_INFO:" + message,
+      startedAt,
+        userId: user.id, sessionId, query: "SERVICE_INFO",
         answer: grounded.answer, citations: grounded.citations,
         flagged: grounded.flagged, modelUsed: "live-document-catalog/no-llm",
         tokensPrompt: 0, tokensCompletion: 0,
@@ -258,6 +240,7 @@ export async function POST(request: NextRequest) {
     const concern = await getVerifiedResidentConcernAnswer(supabase, message, language);
     if (concern) {
       const auditRecorded = await writeFallbackAudit(supabase, {
+      startedAt,
         userId: user.id, sessionId,
         query: "VERIFIED_RESIDENT_CONCERN", // avoid storing sensitive incident descriptions
         answer: concern.answer, citations: concern.citations,
@@ -288,11 +271,16 @@ export async function POST(request: NextRequest) {
   });
 
   if (agentResponse) {
+    const auditRecorded = agentResponse.audit_recorded === true || await writeFallbackAudit(supabase, {
+      startedAt, userId: user.id, sessionId, query: "AGENT_AUDIT_RECOVERY",
+      answer: "[Response delivered; original private conversation not duplicated in recovery audit.]", citations: [],
+      flagged: true, flagReason: "Upstream audit was not confirmed", modelUsed: "agent-audit-recovery",
+    });
     return NextResponse.json({
       ...agentResponse,
       formType: agentResponse.form_type,
       formSchema: agentResponse.form_schema,
-      auditRecorded: agentResponse.audit_recorded === true,
+      auditRecorded,
     });
   }
 
@@ -315,10 +303,16 @@ export async function POST(request: NextRequest) {
 
     if (fastApiRes.ok) {
       const data = await fastApiRes.json();
+      const auditRecorded = data.audit_recorded === true || await writeFallbackAudit(supabase, {
+        startedAt, userId: user.id, sessionId, query: "BACKEND_AUDIT_RECOVERY",
+        answer: "[Response delivered; original private conversation not duplicated in recovery audit.]", citations: [],
+        flagged: true, flagReason: "Upstream audit was not confirmed",
+        modelUsed: typeof data.model_used === "string" ? data.model_used.slice(0,100) : "backend-audit-recovery",
+      });
       return NextResponse.json({
         ...data,
         formType: data.form_type,
-        auditRecorded: data.audit_recorded === true,
+        auditRecorded,
       });
     }
     console.warn("[/api/chat] Grounded backend returned HTTP", fastApiRes.status);
@@ -333,12 +327,14 @@ export async function POST(request: NextRequest) {
   // Do not repeat a dead-end "cannot verify" message or invent local laws.
   const answer = getOfflineConversationReply(message, language);
   const auditRecorded = await writeFallbackAudit(supabase, {
+      startedAt,
     userId: user?.id,
     sessionId,
-    query: message,
+    query: "OFFLINE_FALLBACK",
     answer,
     citations: [],
     flagged: true,
+    flagReason: "Grounded answer unavailable",
   });
 
   return NextResponse.json({
