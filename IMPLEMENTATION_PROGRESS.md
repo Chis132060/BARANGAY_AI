@@ -36,3 +36,6 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 ## Original file formats beyond PDF
 - Added original DOCX/TXT/Markdown byte storage through the same private bucket, filename/MIME metadata, source type validation, checksum verification, and download handling. Manual entries and text-only revisions identified as manual. TXT/Markdown text checked against original bytes. DOCX central-directory structural checks reject unsafe entries and excessive declared expansion; not malware scanning. PDF/DOCX extraction remains browser-side; OCR and independent full-content matching pending.
 - Added runtime fixtures and additive migration; not applied to production. New CI verification pending. No additional document imports.
+
+## Read-only inventory artifact
+- Saved individual metadata findings for all 31 existing documents in docs/knowledge/existing-knowledge-audit-2026-12-16.json. Modern Gemini and local embedding tables have zero rows; all 38 chunks have keyword vectors. Catalog has 29 published, verification-dated entries; exact title+file URL links: 29. No changes to existing knowledge or resident records.
