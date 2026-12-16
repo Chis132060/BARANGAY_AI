@@ -162,7 +162,13 @@ jobs:
       - name: Install isolated hybrid dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng tesseract-ocr-tgl fonts-dejavu-core
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
+          # Tagalog is not packaged on this runner; install upstream released data.
+          tessdir="$(tesseract --list-langs 2>&1 | sed -n 's/.*"\([^"]*\)".*/\1/p' | head -1)"
+          test -d "$tessdir"
+          curl --fail --location --retry 2 --max-time 60 https://raw.githubusercontent.com/tesseract-ocr/tessdata/4.00/tgl.traineddata -o /tmp/tgl.traineddata
+          sudo install -m 0644 /tmp/tgl.traineddata "$tessdir/tgl.traineddata"
+          tesseract --list-langs | grep -x tgl
           python -m pip install -r services/ai/pdf-processor/requirements.txt "opendataloader-pdf[hybrid]==2.6.0" reportlab==4.4.4
       - name: Execute real hybrid OCR with CPU and time limits
         working-directory: services/ai/pdf-processor
