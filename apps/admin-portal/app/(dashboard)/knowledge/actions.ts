@@ -284,6 +284,16 @@ async function tryReviewedUploadPublication(access: Awaited<ReturnType<typeof au
   return publishError.message.includes("Indexing is incomplete")?"pending_index":"review_required";
 }
 
+export async function readOriginalKnowledgePdf(id: string) {
+  const access = await authorize("canView");
+  await readDoc(access, id, true);
+  const {data,error} = await access.admin.storage.from("knowledge-originals").download(id + "/original.pdf");
+  if (error || !data) return null;
+  const bytes = new Uint8Array(await data.arrayBuffer());
+  if (bytes.length > 10 * 1024 * 1024 || String.fromCharCode(...bytes.slice(0,5)) !== "%PDF-") throw new Error("Stored original PDF failed validation.");
+  return data;
+}
+
 export async function saveKnowledgeDraft(input: DraftInput) {
   const access = await authorize("canCreate");
   await requireKnowledgeMigration(access);
