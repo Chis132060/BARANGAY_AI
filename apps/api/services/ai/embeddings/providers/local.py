@@ -1,4 +1,5 @@
 import time
+import threading
 import logging
 from typing import List
 from ..interfaces import EmbeddingProvider, EmbeddingRequest, EmbeddingResponse
@@ -12,15 +13,21 @@ class LocalEmbeddingProvider(EmbeddingProvider):
         self._dimension = 384
         self._space_id = "all-minilm-l6-v2-v1"
         self._client = None
-        self._load_attempted = False
+        self._retry_after = 0.0
+        self._load_lock = threading.Lock()
 
     def ensure_loaded(self) -> bool:
         """Load the optional model only when embedding work actually needs it."""
         if self._client is not None:
             return True
-        if self._load_attempted:
-            return False
-        self._load_attempted = True
+        with self._load_lock:
+            if self._client is None and time.monotonic() >= self._retry_after:
+                self._load()
+                if self._client is None:
+                    self._retry_after = time.monotonic() + 60
+        return self._client is not None
+
+    def _load(self):
         try:
             from sentence_transformers import SentenceTransformer
             self._client = SentenceTransformer(self._model)

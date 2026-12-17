@@ -12,6 +12,7 @@ from services.ai.manager import AIProviderManager
 from services.ai.interfaces import AIRequest
 from services.ai.grounding import ContextValidator, ResponseValidator
 from services.guard_service import check_input, check_output
+from services.ingestion.draft_ingestion import _chunk_document
 from services.ingestion.claim_evidence import check_document_claims, citation_label
 from services.supabase_service import get_supabase_client
 
@@ -72,63 +73,11 @@ class BoundedOrchestrator:
         self.query_normalizer = QueryNormalizer(self.provider_manager)
         self.MAX_ITERATIONS = 3 # Bounded DAG constraint
 
-    @staticmethod
-    def _chunk_document(text: str, chunk_size: int = 1800, overlap: int = 220) -> List[str]:
-        """Split a document into deterministic, overlapping chunks for RAG."""
-        normalized = "\n".join(line.rstrip() for line in text.splitlines()).strip()
-        if not normalized:
-            return []
-
-        chunks: List[str] = []
-        start = 0
-        while start < len(normalized):
-            end = min(start + chunk_size, len(normalized))
-            if end < len(normalized):
-                paragraph_break = normalized.rfind("\n\n", start, end)
-                if paragraph_break > start + (chunk_size // 2):
-                    end = paragraph_break
-            chunks.append(normalized[start:end].strip())
-            if end >= len(normalized):
-                break
-            start = max(end - overlap, start + 1)
-        return [chunk for chunk in chunks if chunk]
+    _chunk_document = staticmethod(_chunk_document)
 
     async def ingest_document(self, doc_id: str, text: str, metadata: Optional[dict] = None) -> int:
-        """Atomically store the draft and its chunks. Queueing never publishes text."""
-        evidence=metadata or {}
-        page_numbers=[]
-        if evidence.get("original_sha256") and evidence.get("pages"):
-            document_chunks=[]
-            for number,page in enumerate(evidence["pages"],1):
-                chunks=self._chunk_document(page)
-                document_chunks.extend(chunks)
-                page_numbers.extend([number]*len(chunks))
-        else:
-            document_chunks=self._chunk_document(text)
-            page_numbers=[None]*len(document_chunks)
-        if not document_chunks:
-            return 0
-        args={"p_doc_id":doc_id,"p_text":text.strip(),"p_chunks":document_chunks}
-        if evidence.get("original_sha256"):
-            args.update(p_pages=page_numbers,p_evidence={k:v for k,v in evidence.items() if k not in {"text","pages"}})
-            result=self.supabase.rpc("store_knowledge_original_draft",args).execute().data
-        else:
-            result=self.supabase.rpc("store_knowledge_draft",args).execute().data
-        if not isinstance(result, int) or result != len(document_chunks):
-            raise RuntimeError("Draft ingestion did not verify stored chunk count")
-        # Indexing is separately retryable. No draft is published by this action.
-        from services.ai.embeddings import embedding_manager
-        from services.ai.embeddings.queue import EmbeddingQueue
-        import asyncio
-        def index():
-            queue = EmbeddingQueue(embedding_manager)
-            queue.enqueue_document(doc_id)
-            queue.process_queue(document_id=doc_id, max_batches=1)
-        try:
-            await asyncio.to_thread(index)
-        except Exception as error:
-            logger.warning("Draft stored; indexing requires retry (%s)", type(error).__name__)
-        return result
+        from services.ingestion.draft_ingestion import ingest_document
+        return await ingest_document(self.supabase, doc_id, text, metadata)
 
     async def generate_response(self, query: str, session_id: Optional[str] = None, user_id: Optional[str] = None, language: str = "tgl") -> dict:
         start = time.time()
@@ -175,7 +124,7 @@ class BoundedOrchestrator:
         tool_results = None
         if requires_tools:
             executed, result = tool_planner.plan_and_execute(query, user_role=sora_brain_policy.tool_role(request_context))
-            if executed:
+            if executed and result and (not isinstance(result, dict) or result.get("data")):
                 tool_results = result
                 
         # 5. Multilingual Retrieval + Reranking
@@ -274,7 +223,7 @@ class BoundedOrchestrator:
                 # UNIVERSAL GROUNDING VALIDATION (Never Bypassed)
                 val_result = self.response_validator.validate(ai_response.content, allowed_source_ids)
                 
-                claims_ok = not (valid_chunks and not tool_results) or check_document_claims(data,document_evidence)
+                claims_ok = (not valid_chunks or (bool(tool_results) and bool(proposed_citations) and all(s not in document_evidence for s in proposed_citations)) or check_document_claims(data,document_evidence))
                 if val_result.is_valid and claims_ok:
                     accepted = True
                     final_answer = proposed_answer

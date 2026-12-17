@@ -325,24 +325,14 @@ export async function finalizeOriginalFileUpload(id:string,text:string,filename:
   const {data:file,error}=await access.admin.storage.from("knowledge-originals").download(id+"/original."+doc.source_type);
   if(error || !file) throw new Error("Original file upload is missing.");
   const bytes=new Uint8Array(await file.arrayBuffer());
-  const {sha256:digest,size,mime,text:decoded}=inspectOriginalFile(doc.source_type,bytes);
+  const {sha256:digest,text:decoded}=inspectOriginalFile(doc.source_type,bytes);
   if(decoded!==null && text.trim() && decoded.trim()!==text.trim()) throw new Error("Submitted text differs from the original file.");
-  const stored=await access.admin.from("knowledge_original_files").select("sha256,size_bytes,original_filename,mime_type").eq("doc_id",id).maybeSingle();
-  if(stored.error) throw new Error("Original file metadata storage is unavailable.");
-  if(stored.data) {
-    if(stored.data.sha256!==digest || stored.data.size_bytes!==size || stored.data.mime_type!==mime || stored.data.original_filename!==filename)
-      throw new Error("Original file integrity mismatch.");
-  } else {
-    const recorded=await access.admin.from("knowledge_original_files").insert({doc_id:id,sha256:digest,size_bytes:size,original_filename:filename,mime_type:mime});
-    if(recorded.error?.code==="23505") throw new Error("This original file is already recorded or was finalized concurrently. Draft remains unpublished.");
-    if(recorded.error) throw new Error("Could not record original file integrity; draft remains unpublished.");
-  }
   const base=(process.env.API_BASE_URL||process.env.NEXT_PUBLIC_API_BASE_URL||"").replace(/\/+$/,"");
   if(!base || (process.env.NODE_ENV==="production" && !base.startsWith("https://"))) throw new Error("Indexing service is not configured.");
   const {data:{session}}=await access.session.auth.getSession();
   if(!session?.access_token) throw new Error("Sign in again.");
   const response=await fetch(base+"/api/v1/ingest/original/queue",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+session.access_token},
-    body:JSON.stringify({doc_id:id,original_sha256:digest,reviewed:autoPublishReviewed===true}),
+    body:JSON.stringify({doc_id:id,original_sha256:digest,reviewed:autoPublishReviewed===true,filename}),
     signal:AbortSignal.timeout(15000),cache:"no-store",redirect:"error"});
   if(!response.ok) throw new Error("Original stored, but processing could not be queued. Draft remains unpublished.");
   const result=await response.json();

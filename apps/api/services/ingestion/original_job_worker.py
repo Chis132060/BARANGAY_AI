@@ -53,7 +53,7 @@ def single(db,table,doc_id,fields):
 def process_original_job():
     from services.supabase_service import get_supabase_client
     from services.ingestion.original_extractor import canonical_result_for_draft
-    from services.orchestrator import rag_service
+    from services.ingestion.draft_ingestion import ingest_document
     from services.ai.embeddings import embedding_manager
     from services.ai.embeddings.queue import EmbeddingQueue
     from core.auth import require_document_manager
@@ -92,7 +92,7 @@ def process_original_job():
         evidence=single(db,"knowledge_extraction_evidence",doc_id,"original_sha256,text_sha256,warnings")
         if not evidence:
             extracted=canonical_result_for_draft(db,doc,"",job["original_sha256"])
-            asyncio.run(rag_service.ingest_document(doc_id,extracted["text"],metadata=extracted))
+            asyncio.run(ingest_document(db,doc_id,extracted["text"],metadata=extracted))
             evidence=single(db,"knowledge_extraction_evidence",doc_id,"original_sha256,text_sha256,warnings")
         if not evidence or evidence["original_sha256"]!=job["original_sha256"]:
             raise ValueError("Extraction evidence missing or changed")
@@ -113,8 +113,7 @@ def process_original_job():
             return
         # Keep the existing transactional indexing and revision gate. Do not
         # write status directly, and do not trust text sent by the browser.
-        db.rpc("set_knowledge_publication",{"p_doc_id":doc_id,"p_status":"active"}).execute()
-        finish(db,job,"active")
+        db.rpc("set_knowledge_publication",{"p_doc_id":doc_id,"p_status":"active","p_lease":job["lease_token"]}).execute()
     except Exception as error:
         logger.warning("Original processing cycle failed (%s)",type(error).__name__)
         finish(db,job,"queued","EXTRACTION_OR_INDEXING_FAILED",fail=True)

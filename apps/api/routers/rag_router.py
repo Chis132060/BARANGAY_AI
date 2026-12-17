@@ -71,6 +71,7 @@ class OriginalJobRequest(BaseModel):
     doc_id: UUID
     original_sha256: str = Field(...,pattern=r"^[a-f0-9]{64}$")
     reviewed: bool = False
+    filename: Optional[str] = Field(default=None,min_length=1,max_length=180)
 
 @router.post("/ingest/original/queue",status_code=202)
 async def queue_original(request: OriginalJobRequest, authorization: Optional[str] = Header(default=None)):
@@ -88,7 +89,12 @@ async def queue_original(request: OriginalJobRequest, authorization: Optional[st
         except HTTPException as error:
             if error.status_code!=403: raise
     try:
-        state=db.rpc("enqueue_knowledge_original",{"p_doc_id":str(request.doc_id),"p_actor":user["id"],"p_sha256":request.original_sha256,"p_reviewed":reviewed}).execute().data
+        if request.filename is not None:
+            from asyncio import to_thread
+            from services.ingestion.upload import finalize_upload
+            state=await to_thread(finalize_upload,db,doc,user["id"],request.original_sha256,request.filename,reviewed)
+        else:
+            state=db.rpc("enqueue_knowledge_original",{"p_doc_id":str(request.doc_id),"p_actor":user["id"],"p_sha256":request.original_sha256,"p_reviewed":reviewed}).execute().data
         if state not in {"queued","processing","indexing","review_required","active","failed"}:
             raise RuntimeError("Unexpected job state")
         return {"status":state,"review_recorded":reviewed}
