@@ -26,3 +26,17 @@ class CollectionTests(unittest.TestCase):
         for url in ["http://example.gov.ph/a","https://example.gov.ph.evil.test/a","https://user@example.gov.ph/a","https://example.gov.ph:8080/a"]:
             self.assertFalse(official_url(url))
         self.assertTrue(official_url("https://elibrary.judiciary.gov.ph/a"))
+
+    def test_offline_original_never_uses_network(self):
+        row={"number":"RA 12345","source_url":"https://example.gov.ph/record"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            data=b"<html><p>Republic Act No. 12345</p><p>Section 1. Fixture.</p></html>"
+            (root/"ra-12345.html").write_bytes(data)
+            (root/"ra-12345.url").write_text("https://example.gov.ph/act")
+            result=collect(row,root,lambda _:self.fail("network"),root)
+            self.assertEqual(result["source_sha256"],sha(data))
+            self.assertEqual(result["source_url"],"https://example.gov.ph/act")
+            self.assertFalse(result["approved_for_import"])
+            (root/"ra-12345.url").write_text("http://example.gov.ph/act")
+            self.assertEqual(collect(row,root,local_dir=root)["collection_status"],"download_failed")

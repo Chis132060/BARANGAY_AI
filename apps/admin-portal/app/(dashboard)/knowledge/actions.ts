@@ -103,7 +103,10 @@ export async function listKnowledgeDocuments() {
     if (!access.canReadAdmin) query = query.in("audience", ["public", "staff"]);
     return query;
   };
-  const modern = await readList(LEGACY_FIELDS + ",description,source_reference,revision_of");
+  let modern = await readList(LEGACY_FIELDS + ",description,source_reference,revision_of,category");
+  if (modern.error && ["42703","PGRST204"].includes(modern.error.code)) {
+    modern = await readList(LEGACY_FIELDS + ",description,source_reference,revision_of");
+  }
   let docs = ((modern.data ?? []) as unknown as Omit<KnowledgeRow,"extracted_text">[]).map(doc => ({...doc,extracted_text:null}));
   let migrationReady = true;
   if (modern.error) {
@@ -314,7 +317,32 @@ export async function createOriginalFileUpload(input: DraftInput, filename:strin
   return {id:doc.id,path:data.path,token:data.token,mime:originalMime(input.sourceType)};
 }
 
-export async function finalizeOriginalFileUpload(id:string,text:string,filename:string,autoPublishReviewed=false) {
+export async function resumeOriginalUpload(id:string,input:DraftInput,filename:string,expectedHash:string) {
+  const access=await authorize("canCreate");
+  const doc=await readDoc(access,id);
+  if(!isOriginalType(doc.source_type) || doc.source_type!==input.sourceType || doc.title!==input.title.trim() ||
+     doc.audience!==input.audience || doc.revision_of!==(input.revisionOf||null) ||
+     doc.source_reference!==(input.sourceReference?.trim().slice(0,1000)||null) ||
+     doc.description!==(input.description?.trim().slice(0,2000)||null)) throw new Error("Upload details changed.");
+  checkOriginalName(doc.source_type,filename);
+  if(!/^[0-9a-f]{64}$/.test(expectedHash)) throw new Error("Invalid upload checksum.");
+  const owner=await access.admin.from("knowledge_docs").select("uploaded_by,original_required").eq("id",id).single();
+  if(owner.error || !owner.data?.original_required || owner.data.uploaded_by!==access.user.id) throw new Error("Upload not permitted.");
+  const file=await access.admin.storage.from("knowledge-originals").download(id+"/original."+doc.source_type);
+  if(file.data){
+    const actual=inspectOriginalFile(doc.source_type,new Uint8Array(await file.data.arrayBuffer()));
+    if(actual.sha256!==expectedHash) throw new Error("Stored original differs from selected file.");
+    if(doc.status==="active") return {state:"active" as const};
+    if(doc.status!=="draft") throw new Error("Draft no longer available.");
+    return {state:"stored" as const};
+  }
+  if(doc.status!=="draft") throw new Error("Draft no longer available.");
+  const {data,error}=await access.admin.storage.from("knowledge-originals").createSignedUploadUrl(id+"/original."+doc.source_type,{upsert:false});
+  if(error || !data) throw new Error("Unable to renew private upload.");
+  return {state:"upload" as const,id,path:data.path,token:data.token,mime:originalMime(doc.source_type)};
+}
+
+export async function finalizeOriginalFileUpload(id:string,text:string,filename:string,autoPublishReviewed=false,expectedHash?:string) {
   const access=await authorize("canCreate");
   const doc=await readDoc(access,id);
   const {data:owner,error:ownerError}=await access.admin.from("knowledge_docs").select("uploaded_by").eq("id",id).single();
@@ -326,6 +354,7 @@ export async function finalizeOriginalFileUpload(id:string,text:string,filename:
   if(error || !file) throw new Error("Original file upload is missing.");
   const bytes=new Uint8Array(await file.arrayBuffer());
   const {sha256:digest,text:decoded}=inspectOriginalFile(doc.source_type,bytes);
+  if(expectedHash!==undefined && expectedHash!==digest) throw new Error("Original file integrity mismatch.");
   if(decoded!==null && text.trim() && decoded.trim()!==text.trim()) throw new Error("Submitted text differs from the original file.");
   const base=(process.env.API_BASE_URL||process.env.NEXT_PUBLIC_API_BASE_URL||"").replace(/\/+$/,"");
   if(!base || (process.env.NODE_ENV==="production" && !base.startsWith("https://"))) throw new Error("Indexing service is not configured.");

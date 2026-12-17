@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { createKnowledgeWord } from "./word-export";
-import { createOriginalFileUpload, finalizeOriginalFileUpload, listKnowledgeDocuments, viewKnowledgeDocument, openKnowledgeDocument, saveKnowledgeDraft, setKnowledgeDocumentStatus, retryKnowledgeIndex } from "./actions";
+import { resumeOriginalUpload, createOriginalFileUpload, finalizeOriginalFileUpload, listKnowledgeDocuments, viewKnowledgeDocument, openKnowledgeDocument, saveKnowledgeDraft, setKnowledgeDocumentStatus, retryKnowledgeIndex } from "./actions";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -19,6 +19,7 @@ interface KnowledgeDoc {
   audience: "public" | "staff" | "admin";
   status: "active" | "draft" | "archived";
   created_at: string;
+  category?: string|null;
   chunk_count?: number;
   processing?: {state:string;error_code:string|null} | null;
   index?: {total_chunks:number;indexed_chunks:number;pending_jobs:number;failed_jobs:number;approved_chunks:number} | null;
@@ -289,10 +290,28 @@ export default function KnowledgePage() {
       const input = { title, audience, sourceType: originalFile ? sourceType : "manual" as const, text: textContent, revisionOf, description, sourceReference, autoPublishReviewed: !auditDraft && autoPublishReviewed };
       let result: Awaited<ReturnType<typeof saveKnowledgeDraft>> | Awaited<ReturnType<typeof finalizeOriginalFileUpload>>;
       if (originalFile) {
-        const draft = await createOriginalFileUpload(input,originalFile.name);
-        const {error} = await supabase.storage.from("knowledge-originals").uploadToSignedUrl(draft.path,draft.token,originalFile,{contentType:draft.mime});
-        if(error) throw new Error("Original file upload failed. Draft remains unpublished.");
-        result = await finalizeOriginalFileUpload(draft.id,textContent,originalFile.name,input.autoPublishReviewed);
+        const sha256=async (bytes:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
+        const digest=await sha256(await originalFile.arrayBuffer());
+        const owner=(await supabase.auth.getUser()).data.user;
+        if(!owner) throw new Error("Sign in again to upload.");
+        const key="knowledge-upload:"+await sha256(new TextEncoder().encode(JSON.stringify([owner.id,input,originalFile.name,digest])).buffer);
+        // Only the opaque draft ID survives reload. Never persist bytes, review
+        // credentials or a signed upload token in browser storage.
+        let pending:string|null=null;
+        try { pending=sessionStorage.getItem(key); } catch { /* storage disabled */ }
+        const previous=pending ? await resumeOriginalUpload(pending,input,originalFile.name,digest) : null;
+        if(previous?.state==="active"){
+          result={id:pending!,chunksCreated:0,publication:"active"};
+        } else if(previous?.state==="stored"){
+          result=await finalizeOriginalFileUpload(pending!,textContent,originalFile.name,input.autoPublishReviewed,digest);
+        } else {
+          const draft=previous ?? await createOriginalFileUpload(input,originalFile.name);
+          try { sessionStorage.setItem(key,draft.id); } catch { /* storage disabled */ }
+          const {error} = await supabase.storage.from("knowledge-originals").uploadToSignedUrl(draft.path,draft.token,originalFile,{contentType:draft.mime});
+          if(error) throw new Error("Upload interrupted. Retry with the same file and details to resume.");
+          result = await finalizeOriginalFileUpload(draft.id,textContent,originalFile.name,input.autoPublishReviewed,digest);
+        }
+        try { sessionStorage.removeItem(key); } catch { /* storage disabled */ }
       } else {
         result = await saveKnowledgeDraft(input);
       }
@@ -338,7 +357,7 @@ export default function KnowledgePage() {
 
   // ── Stats ─────────────────────────────────────────────────────────────────
 
-  const filteredDocs = useMemo(() => docs.filter(doc => (categoryFilter === "all" || knowledgeCategory(doc.title) === categoryFilter) && (statusFilter === "all" || doc.status === statusFilter) && `${doc.title} ${doc.source_type} ${doc.audience}`.toLowerCase().includes(search.trim().toLowerCase())), [docs, search, statusFilter, categoryFilter]);
+  const filteredDocs = useMemo(() => docs.filter(doc => (categoryFilter === "all" || (doc.category ? doc.category === categoryFilter : knowledgeCategory(doc.title) === categoryFilter)) && (statusFilter === "all" || doc.status === statusFilter) && `${doc.title} ${doc.source_type} ${doc.audience}`.toLowerCase().includes(search.trim().toLowerCase())), [docs, search, statusFilter, categoryFilter]);
   const pageCount = Math.max(1, Math.ceil(filteredDocs.length / 20));
   const currentPage = Math.min(page, pageCount);
   const visibleDocs = filteredDocs.slice((currentPage - 1) * 20, currentPage * 20);

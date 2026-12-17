@@ -10,7 +10,7 @@ test("original upload is separate from text and requires ownership before indexi
  assert.match(a,/expected.sha256!==actual.sha256/);
  const p=read("../app/(dashboard)/knowledge/page.tsx");
  assert.match(p,/uploadToSignedUrl\(draft.path,draft.token,originalFile/);
- assert.match(p,/finalizeOriginalFileUpload\(draft.id,textContent,originalFile.name,input.autoPublishReviewed\)/);
+ assert.match(p,/finalizeOriginalFileUpload\(draft.id,textContent,originalFile.name,input.autoPublishReviewed,digest\)/);
 });
 test("original endpoint preserves bytes and private access",()=>{
  const r=read("../app/api/documents/knowledge-original/route.ts");

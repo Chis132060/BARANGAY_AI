@@ -112,6 +112,8 @@ for i,(kind,body,term) in enumerate(cases):
     index=db.rpc("knowledge_index_status",{"p_doc_ids":[doc_id]}).execute().data[0]
     assert index["total_chunks"]==index["indexed_chunks"]==index["approved_chunks"]==1 and not index["pending_jobs"] and not index["failed_jobs"],index
     assert db.table("ingestion_jobs").select("status").eq("document_id",doc_id).single().execute().data["status"]=="COMPLETED"
+    category=db.table("knowledge_docs").select("category").eq("id",doc_id).single().execute().data["category"]
+    assert category==["environment","health","welfare","welfare"][i],category
     print(kind,"indexed and activated",round(time.monotonic()-start,3),"seconds",flush=True)
 
 for doc_id,(kind,body,term) in zip(ids,cases):
@@ -120,6 +122,7 @@ for doc_id,(kind,body,term) in zip(ids,cases):
     hit=asyncio.run(hybrid_retriever.retrieve(term))[0]
     assert hit["doc_id"]==doc_id and body in hit["content"]
     citation=citation_label(hit)
+    assert body.split(".")[0] in citation
     assert citation.endswith("/"+kind) and (kind!="pdf" or "p. 1" in citation)
     claim={"statement":body,"quote":body,"source":hit["id"]}
     assert check_document_claims({"claims":[claim],"answer":body,"sources":[hit["id"]]}, {hit["id"]:hit["content"]})

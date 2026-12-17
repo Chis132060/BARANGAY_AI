@@ -82,6 +82,30 @@ def parse_pdf_pages(data):
 def parse_pdf(data):
     return clean("\n\n".join(parse_pdf_pages(data)))
 
+def aligned_pages(text, structured, count):
+    """Only attribute Markdown to pages when the entire body matches in order."""
+    if count == 1:
+        return [text]
+    if not isinstance(structured,dict) or not isinstance(structured.get("kids"),list):
+        return None
+    pages = [[] for _ in range(count)]
+    previous = 1
+    for item in structured["kids"]:
+        if not isinstance(item,dict):
+            return None
+        number = item.get("page number",item.get("page_number"))
+        if type(number) is not int or not previous <= number <= count:
+            return None
+        previous = number
+        content = item.get("content")
+        if not isinstance(content,str) or not content.strip():
+            return None
+        pages[number-1].append(content.strip())
+    if not all(pages):
+        return None
+    joined = ["\n\n".join(items) for items in pages]
+    return joined if "\n\n".join(joined) == text else None
+
 def parse_advanced_pdf(data, structured_result=False):
     """Optional existing processor, using stored bytes, never arbitrary source URLs."""
     import httpx
@@ -103,7 +127,8 @@ def parse_advanced_pdf(data, structured_result=False):
         raise ValueError("Advanced extraction incomplete; review required.")
     text=clean(result["document"]["content"])
     if structured_result:
-        return {"text":text,"engine":"opendataloader","physical_pages":len(reader.pages),"structured":metadata["structured"],"page_coverage":list(range(1,len(reader.pages)+1)),"warnings":["Page coverage is not a guarantee of OCR or content fidelity."]}
+        pages = aligned_pages(text,metadata["structured"],len(reader.pages))
+        return {"text":text,"pages":pages,"engine":"opendataloader","physical_pages":len(reader.pages),"structured":metadata["structured"],"page_coverage":list(range(1,len(reader.pages)+1)),"warnings":["Page coverage is not a guarantee of OCR or content fidelity."]}
     return text
 
 def parse_html(data):

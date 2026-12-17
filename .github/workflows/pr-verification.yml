@@ -113,7 +113,7 @@ jobs:
       - name: Verify offline knowledge import validation
         run: python -m unittest discover -s tests/knowledge_import -v
       - name: Collect official source review artifacts (no database writes)
-        run: python scripts/collect_knowledge_sources.py docs/knowledge/source-candidates.json --output knowledge-collection --limit 30
+        run: python scripts/collect_knowledge_sources.py docs/knowledge/acquisition-100.json --output knowledge-collection --limit 100
       - name: Publish source collection evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -202,6 +202,13 @@ jobs:
           python -m pip freeze > qa-evidence/dependencies.txt
           tesseract --list-langs > qa-evidence/languages.txt
           HYBRID_PID="$pid" PYTHONPATH=. /usr/bin/time -v python tests/hybrid_runtime.py 2>&1 | tee qa-evidence/ocr-results.log
+          export PDF_PROCESSOR_URL=http://127.0.0.1:5055
+          export PDF_INTERNAL_TOKEN="$(openssl rand -hex 32)"
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 5055 > qa-evidence/processor.log 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" "$pid" 2>/dev/null || true' EXIT
+          curl -fsS --retry 10 --retry-connrefused "$PDF_PROCESSOR_URL/health"
+          PYTHONPATH="$GITHUB_WORKSPACE/apps/api" python "$GITHUB_WORKSPACE/tests/knowledge_import/hybrid_bridge.py" | tee qa-evidence/api-pages.log
       - name: Preserve OCR runtime evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -339,7 +346,7 @@ jobs:
           mkdir "$RUNNER_TEMP/knowledge"
           cd "$RUNNER_TEMP/knowledge"
           supabase init
-          supabase start -x studio,imgproxy,inbucket,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta > /dev/null
+          supabase start -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor,postgres-meta > /dev/null
           supabase status -o env > local.env
       - name: Install isolated CPU provider
         run: |

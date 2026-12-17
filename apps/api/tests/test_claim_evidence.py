@@ -16,3 +16,19 @@ class ClaimEvidenceTests(unittest.TestCase):
         self.assertEqual(citation_label(chunk),"RA fixture · p. 7 · Section 2; Official source: https://example.gov.ph/law.pdf")
         self.assertNotIn("Official source",citation_label({**chunk,"document_source":"https://example.gov.ph.evil/law.pdf"}))
         self.assertNotIn("p.",citation_label({**chunk,"metadata":{"page_number":"7"}}))
+
+    def test_numbers_stay_bound_to_the_correct_reference(self):
+        quote="Section 7. Eligible residents receive 1,500 pesos on 2025-06-15."
+        for answer,expected in (
+            ("Section 7 provides PHP1500.",True),
+            ("Sa Seksyon 7, 1500 piso ang ayuda.",True),
+            ("Sa Section 7, PHP1500 ang benefit.",True),
+            ("Ang ayuda kay 1500 pesos.",True),
+            ("Section 1500 provides PHP7.",False),
+            ("The benefit is PHP9000.",False),
+            ("Available 2025-15-06.",False),
+            ("RA 1500 sets the benefit.",False),
+        ):
+            claim={"statement":answer,"quote":quote,"source":"c"}
+            with self.subTest(answer=answer):
+                self.assertEqual(check_document_claims({"answer":answer,"claims":[claim],"sources":["c"]},{"c":quote}),expected)

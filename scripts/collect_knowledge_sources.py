@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Collect public official original bytes and candidate text. Never writes to a database."""
 import argparse
+from http.client import HTTPException
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import re
@@ -93,7 +95,28 @@ def extract(path,kind):
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
-def collect(row,out,fetcher=fetch):
+def local_original(directory, key):
+    files=[directory/(key+"."+kind) for kind in ("pdf","html")]
+    files=[path for path in files if path.is_file() and not path.is_symlink()]
+    link=directory/(key+".url")
+    if len(files)!=1 or link.is_symlink() or not link.is_file() or link.stat().st_size>2048:
+        raise ValueError("One original and a final source URL are required")
+    url=link.read_text(encoding="utf-8").strip()
+    if not official_url(url):
+        raise ValueError("Official HTTPS source required")
+    path=files[0]
+    with path.open("rb") as stream:
+        data=stream.read(MAX_BYTES+1)
+    if not data or len(data)>MAX_BYTES:
+        raise ValueError("Empty or oversized source")
+    if path.suffix==".pdf":
+        if not data.startswith(b"%PDF-") or not re.search(br"%%EOF\s*$",data[-2048:]):
+            raise ValueError("Invalid or incomplete PDF")
+    elif b"<html" not in data[:4096].lower():
+        raise ValueError("Invalid HTML document")
+    return data,path.suffix[1:],url
+
+def collect(row,out,fetcher=fetch,local_dir=None):
     number=row["number"]
     key=re.sub(r"[^a-z0-9]+","-",number.lower()).strip("-")
     if not key:
@@ -109,10 +132,15 @@ def collect(row,out,fetcher=fetch):
         # Senate Legislative Reference Bureau links to the signed act in this archive.
         # Probe over HTTPS only. Success still requires a subsequent identity review.
         urls.append(f"https://legacy.senate.gov.ph/republic_acts/ra%20{act[1]}.pdf")
+    if local_dir is not None:
+        urls=[row["source_url"]]
+    elif row.get("acquire"):
+        # No inferred archive paths in a curated manifest.
+        urls=[*(row.get("alternative_urls") or []),row["source_url"]]
     for url in dict.fromkeys(urls):
         try:
-            data,kind,final_url=fetcher(url)
-            if kind=="html" and url.lower().endswith(".pdf"):
+            data,kind,final_url=local_original(local_dir,key) if local_dir is not None else fetcher(url)
+            if kind=="html" and final_url.lower().endswith(".pdf"):
                 raise ValueError("Expected PDF but received HTML")
             if kind=="html" and act:
                 parser=CandidateText()
@@ -140,7 +168,7 @@ def collect(row,out,fetcher=fetch):
             except (OSError,subprocess.SubprocessError,ValueError) as error:
                 record["extraction_note"]="Extraction failed: "+type(error).__name__
             return record
-        except (OSError,ValueError,TimeoutError) as error:
+        except (OSError,ValueError,HTTPException) as error:
             failure={"url":url,"error":type(error).__name__}
             if isinstance(error,HTTPError):
                 failure["http_status"]=error.code
@@ -157,16 +185,22 @@ def main():
     parser.add_argument("candidates",type=Path)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--limit",type=int,default=30)
+    parser.add_argument("--local-dir",type=Path,help="Read preserved originals and .url sidecars offline")
     args=parser.parse_args()
     rows=json.loads(args.candidates.read_text(encoding="utf-8"))
     if not 1<=args.limit<=100:
         parser.error("--limit must be 1 to 100")
     args.output.mkdir(parents=True,exist_ok=True)
-    results=[]
-    for row in rows[:args.limit]:
-        result=collect(row,args.output)
-        results.append(result)
-        print(json.dumps({"number":row["number"],"status":result["collection_status"]}),flush=True)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results=list(pool.map(lambda row:collect(row,args.output,local_dir=args.local_dir),rows[:args.limit]))
+    seen={}
+    for result in results:
+        digest=result.get("source_sha256")
+        if digest:
+            if digest in seen:
+                result["same_bytes_as"]=seen[digest]
+            seen.setdefault(digest,result["number"])
+        print(json.dumps({"number":result["number"],"status":result["collection_status"]}),flush=True)
     (args.output/"collection-report.json").write_text(json.dumps(results,indent=2)+"\n",encoding="utf-8")
     print(json.dumps({"attempted":len(results),"original_bytes_collected":sum(r["collection_status"]=="original_bytes_collected" for r in results),
                       "download_failed":sum(r["collection_status"]=="download_failed" for r in results),

@@ -7,7 +7,19 @@ def norm(value):
 
 def numbers(value):
     # Normalize digit grouping, but preserve decimals and date punctuation.
-    return {m.replace(",","") for m in re.findall(r"(?<!\w)\d+(?:,\d{3})*(?:\.\d+)?(?!\w)",str(value))}
+    return {m.replace(",","") for m in re.findall(r"\d+(?:,\d{3})*(?:\.\d+)?(?:[/-]\d+)*%?",str(value))}
+
+def references(value):
+    # Bind amounts, section numbers and statutory identifiers to their units.
+    result=set()
+    for kind,pattern in (
+        ("peso",r"(?:php|₱|\bp)\s*(\d+(?:,\d{3})*(?:\.\d+)?)"),
+        ("peso",r"(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:pesos?|piso)\b"),
+        ("section",r"\b(?:sec(?:tion)?\.?|seksyon|seksiyon)\s*(\d+(?:\.\d+)*)"),
+        ("act",r"\b(?:republic act|r\.?\s*a\.?)\s*(?:no\.?\s*)?(\d+)"),
+    ):
+        result.update((kind,x.replace(",","")) for x in re.findall(pattern,norm(value)))
+    return result
 
 def check_document_claims(data,evidence):
     if not isinstance(data,dict) or not isinstance(data.get("answer"),str):
@@ -31,7 +43,7 @@ def check_document_claims(data,evidence):
             return False
         if len(norm(quote))<12 or norm(quote) not in norm(evidence[source]):
             return False
-        if not numbers(statement)<=numbers(quote):
+        if not numbers(statement)<=numbers(quote) or not references(statement)<=references(quote):
             return False
         used.add(source)
         statements.append(statement)
@@ -45,6 +57,10 @@ def citation_label(chunk):
     title=str(chunk.get("document_title") or meta.get("title") or "Official knowledge document").replace(";"," ").strip()[:180]
     page=meta.get("page_number")
     section=meta.get("section")
+    if not section:
+        headings=set(re.findall(r"(?im)^\s*#*\s*(?:section|sec\.)\s+(\d+(?:\.\d+)*[a-z]?)\b",str(chunk.get("content") or "")))
+        if len(headings)==1:
+            section="Section "+headings.pop()
     parts=[title]
     if isinstance(page,int) and not isinstance(page,bool) and 1<=page<=200:
         parts.append("p. "+str(page))

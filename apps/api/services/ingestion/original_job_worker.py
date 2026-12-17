@@ -6,6 +6,7 @@ never silently treated as a legal-content review.
 """
 import asyncio
 import logging
+import re
 from datetime import datetime,timedelta,timezone
 from urllib.parse import urlparse
 
@@ -17,6 +18,24 @@ def official_url(value):
         return url.scheme=="https" and bool(url.hostname) and url.hostname.endswith(".gov.ph") and not url.username and not url.password and url.port in (None,443)
     except ValueError:
         return False
+
+def categorize(title, text):
+    rules = (
+        ("local",r"butuan|barangay ordinance"),
+        ("family",r"solo parent|domestic violence|child protection|vawc"),
+        ("rights",r"senior citizen|disability|pwd"),
+        ("health",r"health|sanitation|kalusugan|vaccination|medical"),
+        ("environment",r"recycling|disaster|waste|flood|garbage"),
+        ("business",r"business|employment|livelihood|jobseeker|labor"),
+        ("welfare",r"dswd|aics|4ps|social welfare|assistance|ayuda|scholarship"),
+        ("governance",r"governance|clearance|certificate|charter|barangay"),
+        ("legal",r"criminal|civil code|penal code|theft|privacy|republic act"),
+    )
+    for part in (title or "",(text or "")[:3000]):
+        for category,pattern in rules:
+            if re.search(r"\b(?:"+pattern+r")\b",part,re.I):
+                return category
+    return "other"
 
 def ready(index):
     return bool(index.get("total_chunks")) and index.get("indexed_chunks")==index.get("total_chunks") and not index.get("pending_jobs") and not index.get("failed_jobs")
@@ -72,7 +91,7 @@ def process_original_job():
             if error.status_code==403: return False
             raise
     try:
-        doc=single(db,"knowledge_docs",doc_id,"id,title,status,audience,source_type,source_reference,revision_of,uploaded_by,extracted_text,original_required")
+        doc=single(db,"knowledge_docs",doc_id,"id,title,category,status,audience,source_type,source_reference,revision_of,uploaded_by,extracted_text,original_required")
         if not doc:
             finish(db,job,"failed","DOCUMENT_MISSING")
             return
@@ -92,10 +111,14 @@ def process_original_job():
         evidence=single(db,"knowledge_extraction_evidence",doc_id,"original_sha256,text_sha256,warnings")
         if not evidence:
             extracted=canonical_result_for_draft(db,doc,"",job["original_sha256"])
+            doc["extracted_text"]=extracted["text"]
             asyncio.run(ingest_document(db,doc_id,extracted["text"],metadata=extracted))
             evidence=single(db,"knowledge_extraction_evidence",doc_id,"original_sha256,text_sha256,warnings")
         if not evidence or evidence["original_sha256"]!=job["original_sha256"]:
             raise ValueError("Extraction evidence missing or changed")
+        if not doc.get("category"):
+            category=categorize(doc.get("title"),doc.get("extracted_text"))
+            db.table("knowledge_docs").update({"category":category}).eq("id",doc_id).eq("status","draft").is_("category","null").execute()
         # Idempotent queue repair if a previous process stopped before enqueue.
         queue=EmbeddingQueue(embedding_manager)
         queue.enqueue_document(doc_id)
