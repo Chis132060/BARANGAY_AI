@@ -51,7 +51,7 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
                 headers={"x-goog-api-key": settings.GEMINI_API_KEY},
                 json={
                     "requests": [
-                        {"model": f"models/{self._model}", "content": {"parts": [{"text": text}]}}
+                        {"model": f"models/{self._model}", "content": {"parts": [{"text": text}]}, "outputDimensionality": self._dimension}
                         for text in request.texts
                     ]
                 },

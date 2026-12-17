@@ -44,7 +44,7 @@ async def require_user(authorization: Optional[str]) -> dict[str, Any]:
 
 def require_document_manager(user_id: str, action: str = "create") -> str:
     """Authorize knowledge operations from the database, never token metadata."""
-    if action not in {"create", "edit"}:
+    if action not in {"create", "edit", "approve"}:
         raise HTTPException(status_code=403, detail="Invalid document action")
     if not settings.SUPABASE_SERVICE_KEY:
         raise HTTPException(status_code=503, detail="Authorization is not configured")

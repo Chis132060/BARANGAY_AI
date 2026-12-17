@@ -1,0 +1,1 @@
+-- Superseded; canonical migration is supabase/migrations/20261216000002_knowledge_original_file_formats.sql.

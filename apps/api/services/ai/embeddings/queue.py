@@ -1,5 +1,6 @@
 """Durable bounded embedding jobs. Published documents remain immutable."""
 import logging
+import hashlib
 import math
 from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Optional
@@ -16,6 +17,8 @@ def validate_embedding_batch(response, provider, count: int) -> None:
     dim = DIMENSIONS.get(provider.name)
     if dim is None or provider.dimension != dim or response.provider != provider.name or response.dimension != dim:
         raise ValueError("Embedding provider or dimension mismatch")
+    if response.model != {"local":"all-MiniLM-L6-v2","gemini":"gemini-embedding-2"}[provider.name]:
+        raise ValueError("Embedding model mismatch")
     if len(response.embeddings) != count:
         raise ValueError("Embedding count mismatch")
     for vector in response.embeddings:
@@ -80,7 +83,7 @@ class EmbeddingQueue:
             query = query.eq("document_id",document_id)
         query.execute()
         attempted = set()
-        for _ in range(max_batches):
+        for _ in range(max(0,min(max_batches,20))):
             query = self.supabase.table("ingestion_jobs").select("job_id,chunk_id,embedding_space_id,provider,retry_count,status").in_("status",["PENDING","RETRY_PENDING"])
             if document_id:
                 query = query.eq("document_id",document_id)
@@ -94,7 +97,7 @@ class EmbeddingQueue:
                 attempted.add(str(job["job_id"]))
                 claimed = self.supabase.table("ingestion_jobs").update({"status":"PROCESSING","started_at":utc_now()}).eq("job_id",job["job_id"]).eq("status",job["status"]).execute().data or []
                 if claimed:
-                    spaces.setdefault(job["embedding_space_id"],[]).append(job)
+                    spaces.setdefault(job["embedding_space_id"],[]).append({**job,"started_at":claimed[0]["started_at"]})
             for space_id,batch in spaces.items():
                 self._execute_embedding(space_id,batch)
 
@@ -122,14 +125,14 @@ class EmbeddingQueue:
             validate_embedding_batch(response,provider,len(valid))
             for job,vector in zip(valid,response.embeddings):
                 chunk = chunks[str(job["chunk_id"])]
-                if not chunk.get("content_hash"):
-                    raise ValueError("Chunk has no content hash")
+                if chunk.get("content_hash") != hashlib.sha256(chunk["content"].encode("utf-8")).hexdigest():
+                    raise ValueError("Chunk content hash mismatch")
                 self.supabase.table(f"knowledge_embeddings_{provider.name}").upsert({
                     "chunk_id":job["chunk_id"],"embedding_space_id":space_id,"provider":provider.name,
                     "model":response.model,"model_version":"v1","dimension":provider.dimension,
                     "content_hash":chunk["content_hash"],"embedding":vector,
                 },on_conflict="chunk_id").execute()
-                self.supabase.table("ingestion_jobs").update({"status":"COMPLETED","completed_at":utc_now(),"error_type":None}).eq("job_id",job["job_id"]).eq("status","PROCESSING").execute()
+                self.supabase.table("ingestion_jobs").update({"status":"COMPLETED","completed_at":utc_now(),"error_type":None}).eq("job_id",job["job_id"]).eq("status","PROCESSING").eq("started_at",job["started_at"]).execute()
         except Exception as error:
             logger.warning("Embedding batch failed (%s)",type(error).__name__)
             for job in jobs:
@@ -140,4 +143,4 @@ class EmbeddingQueue:
         self.supabase.table("ingestion_jobs").update({
             "status":"DEAD_LETTER" if terminal or retries>=self.max_retries else "RETRY_PENDING",
             "error_type":error_type,"retry_count":retries,"started_at":None,
-        }).eq("job_id",job["job_id"]).eq("status","PROCESSING").execute()
+        }).eq("job_id",job["job_id"]).eq("status","PROCESSING").eq("started_at",job["started_at"]).execute()

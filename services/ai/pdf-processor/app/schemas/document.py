@@ -37,6 +37,8 @@ class DocumentResult(BaseModel):
 
 
 class DocumentMetadata(BaseModel):
+    structured: Optional[dict | list] = None
+    complete: bool = False
     pages: Optional[int] = None
     source: Optional[str] = None
 

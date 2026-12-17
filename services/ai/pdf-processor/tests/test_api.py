@@ -33,34 +33,24 @@ def _reset_rate_limit(monkeypatch):
     # Give tests a generous rate limit window by default.
     rate_limiter.reset()
     monkeypatch.setattr(settings, "PDF_RATE_LIMIT_PER_MINUTE", 100)
+    monkeypatch.setattr(settings, "PDF_INTERNAL_TOKEN", "fixture-secret")
+    client.headers["Authorization"] = "Bearer fixture-secret"
 
 
 class TestExtractEndpoint:
-    def test_extract_success(self, monkeypatch):
-        async def fake_extract(url, fmt):
-            return _canned_result()
-
-        monkeypatch.setattr(pdf_service, "extract_from_url", fake_extract)
-        resp = client.post(
-            "/api/v1/documents/extract",
-            json={"file_url": FAKE_SOURCE, "output_format": "markdown"},
-        )
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["success"] is True
-        assert body["document"]["content"].startswith("# Barangay Ordinance")
-        assert body["document"]["format"] == "markdown"
-        assert body["metadata"]["pages"] == 3
-        assert body["metadata"]["source"] == FAKE_SOURCE
-
-    def test_extract_default_format(self, monkeypatch):
-        async def fake_extract(url, fmt):
-            assert fmt == "markdown"
-            return _canned_result()
-
-        monkeypatch.setattr(pdf_service, "extract_from_url", fake_extract)
+    def test_remote_fetch_disabled(self, monkeypatch):
+        async def forbidden(*args):
+            pytest.fail("Remote extraction must not execute")
+        monkeypatch.setattr(pdf_service, "extract_from_url", forbidden)
         resp = client.post("/api/v1/documents/extract", json={"file_url": FAKE_SOURCE})
-        assert resp.status_code == 200
+        assert resp.status_code == 410
+        assert resp.json()["error"]["code"] == "REMOTE_DISABLED"
+
+    def test_authentication_required(self):
+        for header in ("", "Bearer wrong"):
+            response = client.post("/api/v1/documents/upload", headers={"Authorization": header},
+                                   files={"file": ("test.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")})
+            assert response.status_code == 401
 
     def test_extract_rejects_unsupported_format(self, monkeypatch):
         resp = client.post(
@@ -95,11 +85,11 @@ class TestExtractEndpoint:
         ],
     )
     def test_service_errors_become_envlope(self, monkeypatch, code, status):
-        async def failing(url, fmt):
+        async def failing(data, fmt):
             raise ServiceError(code, "boom", status)
 
-        monkeypatch.setattr(pdf_service, "extract_from_url", failing)
-        resp = client.post("/api/v1/documents/extract", json={"file_url": FAKE_SOURCE})
+        monkeypatch.setattr(pdf_service, "extract_from_bytes", failing)
+        resp = client.post("/api/v1/documents/upload", files={"file": ("test.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")})
         assert resp.status_code == status
         body = resp.json()
         assert body["success"] is False
@@ -107,11 +97,11 @@ class TestExtractEndpoint:
         assert isinstance(body["error"]["message"], str)
 
     def test_unhandled_errors_never_leak_stack_traces(self, monkeypatch):
-        async def exploding(url, fmt):
+        async def exploding(data, fmt):
             raise RuntimeError("sensitive internal detail")
 
-        monkeypatch.setattr(pdf_service, "extract_from_url", exploding)
-        resp = client.post("/api/v1/documents/extract", json={"file_url": FAKE_SOURCE})
+        monkeypatch.setattr(pdf_service, "extract_from_bytes", exploding)
+        resp = client.post("/api/v1/documents/upload", files={"file": ("test.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")})
         assert resp.status_code == 500
         body = resp.json()
         assert body["success"] is False
@@ -161,14 +151,14 @@ class TestHealthAndRateLimit:
     def test_rate_limit(self, monkeypatch):
         monkeypatch.setattr(settings, "PDF_RATE_LIMIT_PER_MINUTE", 2)
 
-        async def fake_extract(url, fmt):
+        async def fake_extract(data, fmt):
             return _canned_result()
 
-        monkeypatch.setattr(pdf_service, "extract_from_url", fake_extract)
+        monkeypatch.setattr(pdf_service, "extract_from_bytes", fake_extract)
 
-        payload = {"file_url": FAKE_SOURCE}
-        assert client.post("/api/v1/documents/extract", json=payload).status_code == 200
-        assert client.post("/api/v1/documents/extract", json=payload).status_code == 200
-        blocked = client.post("/api/v1/documents/extract", json=payload)
+        files = {"file": ("test.pdf", b"%PDF-1.4\n%%EOF", "application/pdf")}
+        assert client.post("/api/v1/documents/upload", files=files).status_code == 200
+        assert client.post("/api/v1/documents/upload", files=files).status_code == 200
+        blocked = client.post("/api/v1/documents/upload", files=files)
         assert blocked.status_code == 429
         assert blocked.json()["error"]["code"] == "RATE_LIMITED"

@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { createKnowledgeWord } from "./word-export";
-import { listKnowledgeDocuments, viewKnowledgeDocument, openKnowledgeDocument, saveKnowledgeDraft, setKnowledgeDocumentStatus, retryKnowledgeIndex } from "./actions";
+import { resumeOriginalUpload, createOriginalFileUpload, finalizeOriginalFileUpload, listKnowledgeDocuments, viewKnowledgeDocument, openKnowledgeDocument, saveKnowledgeDraft, setKnowledgeDocumentStatus, retryKnowledgeIndex } from "./actions";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -19,7 +19,9 @@ interface KnowledgeDoc {
   audience: "public" | "staff" | "admin";
   status: "active" | "draft" | "archived";
   created_at: string;
+  category?: string|null;
   chunk_count?: number;
+  processing?: {state:string;error_code:string|null} | null;
   index?: {total_chunks:number;indexed_chunks:number;pending_jobs:number;failed_jobs:number;approved_chunks:number} | null;
 }
 
@@ -48,9 +50,29 @@ const AUDIENCE_BADGE: Record<string, string> = {
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
+const KNOWLEDGE_CATEGORIES = [
+  ["local", "Butuan City & Barangay Policies", /butuan|tandang sora|ordinance|ordinansa|purok/i],
+  ["family", "Women, Children & Family Protection", /9262|7610|9344|11313|11861|vawc|child|women|solo parent|family|trafficking/i],
+  ["welfare", "Social Welfare & Assistance", /dswd|aics|4ps|11310|social welfare|assistance|ayuda/i],
+  ["rights", "Senior Citizens & PWD Rights", /9994|7277|10754|senior|disabilit|pwd/i],
+  ["health", "Health & Sanitation", /health|sanitation|kalusugan|medical|nutrition/i],
+  ["environment", "Environment & Disaster Management", /9003|10121|environment|disaster|waste|flood|garbage/i],
+  ["business", "Business, Employment & Livelihood", /business|employment|livelihood|11261|jobseek|labor/i],
+  ["legal", "Criminal & Civil Laws", /criminal|civil code|penal code|theft|robbery|privacy|10173/i],
+  ["governance", "Barangay Governance & Public Services", /7160|11032|governance|clearance|certificate|citizen.s charter|katarungang|barangay/i],
+] as const;
+function knowledgeCategory(title: string): string {
+  return KNOWLEDGE_CATEGORIES.find(([, , pattern]) => pattern.test(title))?.[0] ?? "other";
+}
+
 export default function KnowledgePage() {
   const supabase = useMemo(() => createClient(), []);
 
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [page, setPage] = useState(1);
+  const [showUpload, setShowUpload] = useState(false);
   const [docs, setDocs] = useState<KnowledgeDoc[]>([]);
   const [migrationReady, setMigrationReady] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -81,9 +103,10 @@ export default function KnowledgePage() {
   const [sourceReference,setSourceReference] = useState("");
   const [autoPublishReviewed,setAutoPublishReviewed] = useState(false);
   const [audience, setAudience] = useState<"public" | "staff" | "admin">("public");
-  const [sourceType, setSourceType] = useState<"txt" | "md" | "manual" | "pdf" | "docx">("txt");
+  const [sourceType, setSourceType] = useState<"txt" | "md" | "manual" | "pdf" | "docx" | "html">("txt");
   const [textContent, setTextContent] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const [originalFile, setOriginalFile] = useState<File | null>(null);
 
   // ── Data loading ─────────────────────────────────────────────────────────
 
@@ -122,6 +145,8 @@ export default function KnowledgePage() {
     loadDocs();
     loadAuditLogs();
   }, [loadDocs, loadAuditLogs]);
+  const processingPending=docs.some(d=>d.processing && ["queued","processing","indexing"].includes(d.processing.state));
+  useEffect(()=>{if(!processingPending || activeTab!=="docs") return; const timer=window.setInterval(()=>{void loadDocs();},15000); return ()=>window.clearInterval(timer);},[processingPending,activeTab,loadDocs]);
 
   // Poll only when the audit tab is visible. No new database grants.
   useEffect(() => {
@@ -143,46 +168,26 @@ export default function KnowledgePage() {
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setOriginalFile(null);
     setFileReading(true);
     setUploadError("");
     try {
       if (file.size === 0) throw new Error("The file is empty.");
       if (file.size > 10 * 1024 * 1024) throw new Error("Files must be 10 MB or smaller.");
       const ext = file.name.split(".").pop()?.toLowerCase();
-      let text = "";
-      if (ext === "pdf") {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        if (String.fromCharCode(...bytes.slice(0,5)) !== "%PDF-") throw new Error("This file is not a valid PDF.");
-        const pdfjs = await import("pdfjs-dist");
-        pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.mjs`;
-        const pdf = await pdfjs.getDocument({ data: bytes, isEvalSupported: false }).promise;
-        try {
-          if (pdf.numPages > 200) throw new Error("PDFs must contain 200 pages or fewer.");
-          const pages: string[] = [];
-          for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
-            const page = await pdf.getPage(pageNumber);
-            const content = await page.getTextContent();
-            pages.push(content.items.map(item => "str" in item ? item.str : "").join(" "));
-          }
-          text = pages.join("\n\n");
-        } finally { await pdf.destroy(); }
-      } else if (ext === "docx") {
-        const arrayBuffer = await file.arrayBuffer();
-        const header = new Uint8Array(arrayBuffer,0,Math.min(4,arrayBuffer.byteLength));
-        if (header[0] !== 0x50 || header[1] !== 0x4b) throw new Error("This file is not a valid DOCX archive.");
-        const mammoth = await import("mammoth");
-        text = (await mammoth.extractRawText({ arrayBuffer })).value;
-      } else if (ext === "txt" || ext === "md") {
-        text = await file.text();
-      } else {
-        throw new Error("Choose PDF, DOCX, TXT, or Markdown.");
+      // The server extracts from immutable stored bytes. Do not reject scanned
+      // PDFs or require a remote browser worker just to select a file.
+      if (ext === "pdf" || ext === "docx") {
+        const bytes = new Uint8Array(await file.slice(0,5).arrayBuffer());
+        if (ext === "pdf" && String.fromCharCode(...bytes) !== "%PDF-") throw new Error("This file is not a valid PDF.");
+        if (ext === "docx" && (bytes[0] !== 0x50 || bytes[1] !== 0x4b)) throw new Error("This file is not a valid DOCX archive.");
+      } else if (ext !== "txt" && ext !== "md" && ext !== "html") {
+        throw new Error("Choose PDF, DOCX, TXT, Markdown, or official HTML.");
       }
-      if (text.includes("\0")) throw new Error("Binary content cannot be uploaded as text.");
-      if (!text.trim()) throw new Error("No readable text found. Scanned PDFs need OCR before upload.");
-      if (text.length > 150000) throw new Error("Document text exceeds 150,000 characters; split into smaller documents.");
-      setTextContent(text);
+      setTextContent("");
+      setOriginalFile(file);
       if (!title) setTitle(file.name.replace(/\.[^.]+$/, ""));
-      setSourceType(ext as "txt" | "md" | "pdf" | "docx");
+      setSourceType(ext as "txt" | "md" | "pdf" | "docx" | "html");
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : "Could not read this file.");
       if (fileRef.current) fileRef.current.value = "";
@@ -190,6 +195,7 @@ export default function KnowledgePage() {
   };
 
   const clearForm = () => {
+    setOriginalFile(null);
     setTitle(""); setDescription(""); setSourceReference(""); setTextContent(""); setSourceType("txt"); setAudience("public");
     setRevisionOf(undefined); setAutoPublishReviewed(false);
     setAuditDraft(false); setAuditDraftVerified(false);
@@ -204,6 +210,7 @@ export default function KnowledgePage() {
     setSourceType("manual"); setAudience("staff");
     setAuditDraft(true); setUploadError(""); setUploadSuccess("");
     setActiveTab("docs");
+    setShowUpload(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -216,13 +223,14 @@ export default function KnowledgePage() {
       const doc = result.document;
       if (!edit) { setViewing(doc); return; }
       setAuditDraft(false); setAuditDraftVerified(false);
+      setShowUpload(true);
       setRevisionOf(doc.id);
       setTitle(doc.title);
       setDescription(doc.description || "");
       setSourceReference(doc.source_reference || "");
       setAudience(doc.audience as "public" | "staff" | "admin");
-      const type = doc.source_type;
-      setSourceType(["txt", "md", "pdf", "docx", "manual"].includes(type) ? type as typeof sourceType : "manual");
+      setSourceType("manual");
+      setOriginalFile(null);
       setTextContent(doc.text);
       if (fileRef.current) fileRef.current.value = "";
       setViewing(null);
@@ -273,14 +281,42 @@ export default function KnowledgePage() {
       setUploadError("Add an official source and confirm that the FAQ is verified and contains no resident personal information.");
       return;
     }
-    if (!title.trim() || !textContent.trim()) {
+    if (!title.trim() || (!originalFile && !textContent.trim())) {
       setUploadError("Please provide a title and document content.");
       return;
     }
     setUploading(true);
     try {
-      const result = await saveKnowledgeDraft({ title, audience, sourceType, text: textContent, revisionOf, description, sourceReference, autoPublishReviewed: !auditDraft && autoPublishReviewed });
+      const input = { title, audience, sourceType: originalFile ? sourceType : "manual" as const, text: textContent, revisionOf, description, sourceReference, autoPublishReviewed: !auditDraft && autoPublishReviewed };
+      let result: Awaited<ReturnType<typeof saveKnowledgeDraft>> | Awaited<ReturnType<typeof finalizeOriginalFileUpload>>;
+      if (originalFile) {
+        const sha256=async (bytes:ArrayBuffer)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),v=>v.toString(16).padStart(2,"0")).join("");
+        const digest=await sha256(await originalFile.arrayBuffer());
+        const owner=(await supabase.auth.getUser()).data.user;
+        if(!owner) throw new Error("Sign in again to upload.");
+        const key="knowledge-upload:"+await sha256(new TextEncoder().encode(JSON.stringify([owner.id,input,originalFile.name,digest])).buffer);
+        // Only the opaque draft ID survives reload. Never persist bytes, review
+        // credentials or a signed upload token in browser storage.
+        let pending:string|null=null;
+        try { pending=sessionStorage.getItem(key); } catch { /* storage disabled */ }
+        const previous=pending ? await resumeOriginalUpload(pending,input,originalFile.name,digest) : null;
+        if(previous?.state==="active"){
+          result={id:pending!,chunksCreated:0,publication:"active"};
+        } else if(previous?.state==="stored"){
+          result=await finalizeOriginalFileUpload(pending!,textContent,originalFile.name,input.autoPublishReviewed,digest);
+        } else {
+          const draft=previous ?? await createOriginalFileUpload(input,originalFile.name);
+          try { sessionStorage.setItem(key,draft.id); } catch { /* storage disabled */ }
+          const {error} = await supabase.storage.from("knowledge-originals").uploadToSignedUrl(draft.path,draft.token,originalFile,{contentType:draft.mime});
+          if(error) throw new Error("Upload interrupted. Retry with the same file and details to resume.");
+          result = await finalizeOriginalFileUpload(draft.id,textContent,originalFile.name,input.autoPublishReviewed,digest);
+        }
+        try { sessionStorage.removeItem(key); } catch { /* storage disabled */ }
+      } else {
+        result = await saveKnowledgeDraft(input);
+      }
       setUploadSuccess(result.publication==="active" ? "Verified upload activated — available to Ate Sora's resident knowledge search." :
+        result.publication==="processing" ? "Original stored and queued for background extraction and indexing. You may leave this page." :
         result.publication==="pending_index" ? "Source review saved. Indexing is incomplete; re-indexing will retry automatic activation." :
         `Stored — ${result.chunksCreated} text chunks. Approval or source review is still required.` +
         (revisionOf ? " The original remains unchanged until the indexed revision is approved." : ""));
@@ -321,6 +357,10 @@ export default function KnowledgePage() {
 
   // ── Stats ─────────────────────────────────────────────────────────────────
 
+  const filteredDocs = useMemo(() => docs.filter(doc => (categoryFilter === "all" || (doc.category ? doc.category === categoryFilter : knowledgeCategory(doc.title) === categoryFilter)) && (statusFilter === "all" || doc.status === statusFilter) && `${doc.title} ${doc.source_type} ${doc.audience}`.toLowerCase().includes(search.trim().toLowerCase())), [docs, search, statusFilter, categoryFilter]);
+  const pageCount = Math.max(1, Math.ceil(filteredDocs.length / 20));
+  const currentPage = Math.min(page, pageCount);
+  const visibleDocs = filteredDocs.slice((currentPage - 1) * 20, currentPage * 20);
   const measuredAudits = auditLogs.filter(l => typeof l.latency_ms === "number" && Number.isFinite(l.latency_ms) && l.latency_ms > 0);
   const needsReview = (l: AuditLog) => l.flagged === true || /fallback|unknown-provider|audit-recovery/i.test(l.model_used ?? "") || /^(?:AGENT|BACKEND)_AUDIT_RECOVERY$/.test(l.query_text);
   const reviewCount = auditLogs.filter(needsReview).length;
@@ -330,6 +370,10 @@ export default function KnowledgePage() {
   const stats = {
     total: docs.length,
     active: docs.filter((d) => d.status === "active").length,
+    indexed: docs.filter(d=>d.index && d.index.total_chunks>0 && d.index.indexed_chunks===d.index.total_chunks && !d.index.failed_jobs && !d.index.pending_jobs).length,
+    indexUnknown: docs.filter(d=>!d.index).length,
+    failed: docs.filter(d=>(d.index?.failed_jobs??0)>0).length,
+    review: docs.filter(d=>d.status==="draft" || (d.status==="active" && d.index && d.index.approved_chunks<d.index.total_chunks)).length,
     flagged: auditLogs.filter((l) => l.flagged).length,
     avgLatency: measuredAudits.length
       ? Math.round(measuredAudits.reduce((a, l) => a + (l.latency_ms ?? 0), 0) / measuredAudits.length)
@@ -366,6 +410,10 @@ export default function KnowledgePage() {
         {[
           { label: "Total Docs", value: listError || refreshing ? "—" : stats.total, icon: FileText, color: "text-blue-600 bg-blue-50" },
           { label: "Active Docs", value: listError || refreshing ? "—" : stats.active, icon: CheckCircle, color: "text-green-600 bg-green-50" },
+          { label: "Fully indexed (known)", value: listError || refreshing ? "—" : stats.indexed, icon: BookOpen, color: "text-green-600 bg-green-50" },
+          { label: "Index status unknown", value: listError || refreshing ? "—" : stats.indexUnknown, icon: Clock, color: "text-gray-600 bg-gray-100" },
+          { label: "Review needed", value: listError || refreshing ? "—" : stats.review, icon: AlertTriangle, color: "text-amber-600 bg-amber-50" },
+          { label: "Index failures", value: listError || refreshing ? "—" : stats.failed, icon: AlertTriangle, color: "text-red-600 bg-red-50" },
           { label: "Flagged (last 50)", value: auditError || (auditLoading && !auditLastUpdated) ? "—" : stats.flagged, icon: AlertTriangle, color: "text-red-600 bg-red-50" },
           { label: "Avg Latency", value: auditError || stats.avgLatency === null ? "—" : `${stats.avgLatency}ms`, icon: BarChart2, color: "text-purple-600 bg-purple-50" },
         ].map(({ label, value, icon: Icon, color }) => (
@@ -400,10 +448,10 @@ export default function KnowledgePage() {
 
       {/* ── DOCS TAB ───────────────────────────────────────────────────────── */}
       {activeTab === "docs" && (
-        <div className="grid lg:grid-cols-5 gap-6">
+        <div className="space-y-5">
 
           {/* Upload form */}
-          <div className="lg:col-span-2">
+          <div hidden={!showUpload}>
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-4">
               <h2 className="text-sm font-bold text-gray-800 flex items-center gap-2">
                 <Upload className="h-4 w-4 text-blue-500" /> {revisionOf ? "Edit Knowledge Document — New Draft Revision" : auditDraft ? "Create Verified FAQ Draft" : "Upload Knowledge Document"}
@@ -453,6 +501,7 @@ export default function KnowledgePage() {
                     <label className="text-xs font-semibold text-gray-600 mb-1 block">Type</label>
                     <select
                       value={sourceType}
+                      disabled={Boolean(originalFile)}
                       onChange={(e) => setSourceType(e.target.value as any)}
                       className="w-full border border-gray-200 rounded-xl px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-blue-500 bg-white"
                     >
@@ -461,6 +510,7 @@ export default function KnowledgePage() {
                       <option value="manual">Manual Entry</option>
                       <option value="pdf">PDF</option>
                       <option value="docx">Word (.docx)</option>
+                      <option value="html">Official HTML</option>
                     </select>
                   </div>
                 </div>
@@ -477,20 +527,22 @@ export default function KnowledgePage() {
                   <input
                     ref={fileRef}
                     type="file"
-                    accept=".txt,.md,.pdf,.docx"
+                    accept=".txt,.md,.pdf,.docx,.html"
                     disabled={fileReading || uploading}
                     onChange={handleFileChange}
                     className="w-full text-xs text-gray-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-blue-50 file:text-blue-700 file:font-semibold file:text-xs hover:file:bg-blue-100"
                   />
                 </div>
 
-                {fileReading && <p role="status" className="text-sm text-blue-600">Extracting document text…</p>}
+                {fileReading && <p role="status" className="text-sm text-blue-600">Checking file…</p>}
+                {originalFile && <p role="status" className="text-sm text-blue-700">Original file selected. The server will extract and validate its content; no manual text is required.</p>}
                 <div>
                   <label className="text-xs font-semibold text-gray-600 mb-1 block">
                     Or paste content directly *
                   </label>
                   <textarea
                     value={textContent}
+                    readOnly={Boolean(originalFile)}
                     onChange={(e) => setTextContent(e.target.value)}
                     rows={8}
                     placeholder="Paste your barangay policy text here..."
@@ -527,8 +579,11 @@ export default function KnowledgePage() {
           </div>
 
           {/* Documents list */}
-          <div className="lg:col-span-3 space-y-3">
-            <h2 className="text-sm font-bold text-gray-800">Knowledge Documents ({listError || refreshing ? "—" : docs.length})</h2>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-lg font-bold text-gray-800">Knowledge Documents ({listError || (refreshing && !docs.length) ? "—" : docs.length})</h2><button type="button" onClick={() => setShowUpload(v => !v)} className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white">{showUpload ? "Hide upload form" : "Upload knowledge"}</button></div>
+            <div className="flex flex-wrap gap-2"><input aria-label="Search knowledge documents" value={search} onChange={e => {setSearch(e.target.value); setPage(1);}} placeholder="Search document title, law number, type…" className="min-w-[180px] flex-1 rounded-xl border bg-white px-3 py-2 text-sm"/><select aria-label="Filter by status" value={statusFilter} onChange={e => {setStatusFilter(e.target.value); setPage(1);}} className="rounded-xl border bg-white px-3 py-2 text-sm"><option value="all">All statuses</option><option value="active">Active</option><option value="draft">Draft</option><option value="archived">Archived</option></select><select aria-label="Filter by category" value={categoryFilter} onChange={e => {setCategoryFilter(e.target.value); setPage(1);}} className="max-w-full rounded-xl border bg-white px-3 py-2 text-sm"><option value="all">All categories</option>{KNOWLEDGE_CATEGORIES.map(([key,label])=><option key={key} value={key}>{label}</option>)}<option value="other">Other / unclassified</option></select></div>
+            {!refreshing && !listError && <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-gray-600"><span>{filteredDocs.length} matching documents · Page {currentPage} of {pageCount}</span><div className="flex gap-2"><button type="button" disabled={currentPage===1} onClick={()=>setPage(currentPage-1)} className="rounded-lg border px-3 py-1 disabled:opacity-40">Previous</button><button type="button" disabled={currentPage===pageCount} onClick={()=>setPage(currentPage+1)} className="rounded-lg border px-3 py-1 disabled:opacity-40">Next</button></div></div>}
+            {!refreshing && !listError && docs.length > 0 && !filteredDocs.length && <p className="rounded-xl border bg-white p-6 text-sm text-gray-500">No matching documents.</p>}
             {!refreshing && !listError && !migrationReady && <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Existing public legacy references can be opened through a read-only recovery reader. Editing and indexing require the database upgrade. Index status is unverified; uploads, revisions, re-indexing and publication are paused until the database upgrade is complete.</div>}
             {listError ? <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{listError} <button type="button" onClick={loadDocs} className="font-bold underline">Retry</button></div> : refreshing && docs.length === 0 ? (
               <div role="status" aria-busy="true" className="space-y-3"><span className="text-sm text-gray-500">Loading knowledge documents…</span>{Array.from({length:5},(_,i)=><div key={i} className="h-20 rounded-2xl bg-gray-200 motion-safe:animate-pulse" />)}</div>
@@ -538,7 +593,7 @@ export default function KnowledgePage() {
                 <p className="text-sm">No documents yet. Upload your first knowledge document.</p>
               </div>
             ) : (
-              docs.map((doc) => {
+              visibleDocs.map((doc) => {
                 const badge = STATUS_BADGE[doc.status] ?? STATUS_BADGE.draft;
                 return (
                   <div
@@ -565,6 +620,7 @@ export default function KnowledgePage() {
                             {new Date(doc.created_at).toLocaleDateString()}
                           </span>
                         </div>
+                        {doc.processing && <div role="status" className="mt-2 text-xs text-blue-700">Processing: {doc.processing.state.replaceAll("_"," ")}{doc.processing.error_code ? " · "+doc.processing.error_code.replaceAll("_"," ").toLowerCase() : ""}</div>}
                         {doc.index && <div className="mt-2 text-xs text-gray-600" role="status">
                           {doc.index.indexed_chunks}/{doc.index.total_chunks} chunks indexed
                           {doc.index.failed_jobs > 0 ? " · Failed — retry" : doc.index.pending_jobs > 0 ? " · Pending / processing" : doc.index.indexed_chunks < doc.index.total_chunks ? " · Index needed" : doc.index.total_chunks === 0 ? " · No stored text" : " · Indexed"}
@@ -701,7 +757,8 @@ export default function KnowledgePage() {
               </article>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-2">
-               <button type="button" onClick={printDocument} disabled={!viewing.text} className="rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50">Print / Save as PDF</button>
+               {["pdf","docx","txt","md","html"].includes(viewing.source_type) && <>{!["docx","html"].includes(viewing.source_type) && <a target="_blank" rel="noopener noreferrer" href={"/api/documents/knowledge-original?id="+encodeURIComponent(viewing.id)} className="rounded-lg border border-blue-200 px-4 py-2 text-sm text-blue-700">Open original / Print</a>}<a href={"/api/documents/knowledge-original?id="+encodeURIComponent(viewing.id)+"&download=1"} className="rounded-lg border border-blue-200 px-4 py-2 text-sm text-blue-700">Download original file</a></>}
+               <button type="button" onClick={printDocument} disabled={!viewing.text} className="rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50">Print extracted text</button>
                <button type="button" onClick={downloadWord} disabled={exporting || !viewing.text} className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-4 py-2 text-sm disabled:opacity-50"><Download className="h-4 w-4"/>{exporting?"Preparing…":"Download editable Word (.docx)"}</button>
                <button type="button" onClick={() => openDocument(viewing.id, true)} disabled={!migrationReady || openingDoc !== null} className="rounded-lg bg-blue-600 px-4 py-2 text-white text-sm disabled:opacity-50">Edit as Draft Revision</button>
              </div>

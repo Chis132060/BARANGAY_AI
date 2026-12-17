@@ -15,6 +15,7 @@ function fixture({mode="legacy",role="Super Admin",allowed=true,authenticated=tr
  if(!isAdmin)sessionReads++;
  let result;
  if(table==="users")result={data:{role:{name:role}},error:null};
+ else if(table==="knowledge_processing_jobs")result=mode==="jobsMissing"?{data:null,error:{code:"PGRST205"}}:mode==="jobsDenied"?{data:null,error:{code:"42501"}}:{data:[{doc_id:id,state:"indexing",error_code:null}].filter(d=>!this.audiences||this.audiences.includes(d.doc_id)),error:null};
  else if(table==="knowledge_chunks")result={data:[{chunk_index:0,content:"Synthetic recovered text"}],error:null};
  else if(table==="knowledge_docs"){
  if(mode==="denied")result={data:null,error:{code:"42501",message:"permission denied"}};
@@ -41,3 +42,6 @@ test("migrated path uses backend, missing status RPC does not imply ready",async
 
 test("safe viewer result does not expose server credential errors",async()=>{const h=fixture({adminBroken:true});const result=await h.api.openKnowledgeDocument(id);assert.equal(result.ok,false);assert.match(result.error,/server could not access/);assert.doesNotMatch(result.error,/invalid server credential/)});
 test("legacy admin-only document denied before privileged lookup",async()=>{const h=fixture({role:"Staff",docs:[{...records[0],audience:"admin"}]});const result=await h.api.openKnowledgeDocument(id);assert.equal(result.ok,false);assert.equal(h.counts().privileged,0)});
+
+test("processing state is visible only for authorized listed documents",async()=>{const h=fixture({mode:"modern"});const v=await h.api.listKnowledgeDocuments();assert.equal(v.documents[0].processing.state,"indexing");assert.equal(v.documents[1].processing,null);assert.equal(h.counts().writes,0);});
+test("missing processing schema is compatible, permission errors fail closed",async()=>{const h=fixture({mode:"jobsMissing"});assert.equal((await h.api.listKnowledgeDocuments()).documents[0].processing,null);await assert.rejects(fixture({mode:"jobsDenied"}).api.listKnowledgeDocuments(),/Processing status unavailable/);});

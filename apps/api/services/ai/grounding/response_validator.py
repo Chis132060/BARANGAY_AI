@@ -32,8 +32,10 @@ class ResponseValidator:
             
             # Check required fields based on our ChatResponse structure
             required_fields = ["answer"]
-            missing = [f for f in required_fields if f not in data]
+            missing = [f for f in required_fields if not isinstance(data,dict) or f not in data]
             
+            if not isinstance(data,dict) or not isinstance(data.get("answer"),str) or not data["answer"].strip():
+                return ValidationResult(False, "FAIL", ["Answer must be a nonempty string"])
             if missing:
                 return ValidationResult(False, "FAIL", [f"Missing required fields: {missing}"])
                 
@@ -44,6 +46,8 @@ class ResponseValidator:
     def validate_citations(self, response_data: Dict[str, Any], provided_context_ids: List[str]) -> ValidationResult:
         """Level 1: Ensure any citations claimed by the LLM were actually provided in the context."""
         claimed_sources = response_data.get("sources", [])
+        if not isinstance(claimed_sources,list) or not all(isinstance(s,str) for s in claimed_sources):
+            return ValidationResult(False,"FAIL",["Invalid citation list"])
         invalid_sources = [s for s in claimed_sources if s not in provided_context_ids]
         
         if invalid_sources:
@@ -78,3 +82,18 @@ class ResponseValidator:
             
         # If all pass
         return ValidationResult(True, "PASS", [])
+
+    def validate_candidate(self, content, data, allowed_ids, chunks, has_tools):
+        """Return display citations on acceptance, or None to retry generation."""
+        from services.ingestion.claim_evidence import check_document_claims, citation_label
+
+        if not self.validate(content, allowed_ids).is_valid:
+            return None
+        sources = data.get("sources", [])
+        documents = {str(chunk["id"]): chunk for chunk in chunks}
+        tool_only = has_tools and sources and all(s not in documents for s in sources)
+        if documents and not tool_only:
+            evidence = {key: chunk["content"] for key, chunk in documents.items()}
+            if not check_document_claims(data, evidence):
+                return None
+        return [citation_label(documents[s]) if s in documents else s for s in sources]

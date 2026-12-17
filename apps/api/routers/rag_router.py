@@ -10,6 +10,7 @@ from services.orchestrator import rag_service
 from services.audit_service import audit_service
 from services.ai.usage_tracking import begin_usage_tracking, finish_usage_tracking, format_model_label
 from services.supabase_service import get_supabase_client
+from services.ingestion.original_extractor import canonical_result_for_draft
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -46,13 +47,60 @@ class ChatResponse(BaseModel):
 
 def knowledge_document(db, doc_id, actor_role):
     result = db.table("knowledge_docs").select(
-        "id,title,source_type,audience,status,uploaded_by,extracted_text"
+        "id,title,source_type,audience,status,uploaded_by,extracted_text,original_required"
     ).eq("id",doc_id).maybe_single().execute()
     doc = result.data
     if not doc or (doc.get("audience")=="admin" and actor_role not in {"Super Admin","Barangay Captain"}):
         raise HTTPException(status_code=404, detail="Document not found")
     return doc
 
+
+@router.get("/ingest/authorize")
+async def authorize_knowledge_import(authorization: Optional[str] = Header(default=None)):
+    """Verify document-manager permission before an offline importer writes drafts."""
+    from core.config import settings
+    from urllib.parse import urlparse
+    user=await require_user(authorization)
+    require_document_manager(user["id"])
+    host=urlparse(settings.SUPABASE_URL).hostname
+    if not host:
+        raise HTTPException(status_code=503,detail="Knowledge import target not configured.")
+    return {"actor_id":user["id"],"project_ref":host.split(".")[0]}
+
+class OriginalJobRequest(BaseModel):
+    doc_id: UUID
+    original_sha256: str = Field(...,pattern=r"^[a-f0-9]{64}$")
+    reviewed: bool = False
+    filename: Optional[str] = Field(default=None,min_length=1,max_length=180)
+
+@router.post("/ingest/original/queue",status_code=202)
+async def queue_original(request: OriginalJobRequest, authorization: Optional[str] = Header(default=None)):
+    user=await require_user(authorization)
+    role=require_document_manager(user["id"])
+    db=get_supabase_client()
+    doc=knowledge_document(db,str(request.doc_id),role)
+    if doc.get("status")!="draft" or str(doc.get("uploaded_by"))!=user["id"] or not doc.get("original_required"):
+        raise HTTPException(status_code=409,detail="Original draft not permitted.")
+    reviewed=False
+    if request.reviewed:
+        try:
+            require_document_manager(user["id"],"approve")
+            reviewed=True
+        except HTTPException as error:
+            if error.status_code!=403: raise
+    try:
+        if request.filename is not None:
+            from asyncio import to_thread
+            from services.ingestion.upload import finalize_upload
+            state=await to_thread(finalize_upload,db,doc,user["id"],request.original_sha256,request.filename,reviewed)
+        else:
+            state=db.rpc("enqueue_knowledge_original",{"p_doc_id":str(request.doc_id),"p_actor":user["id"],"p_sha256":request.original_sha256,"p_reviewed":reviewed}).execute().data
+        if state not in {"queued","processing","indexing","review_required","active","failed"}:
+            raise RuntimeError("Unexpected job state")
+        return {"status":state,"review_recorded":reviewed}
+    except Exception:
+        logger.warning("Original queue request failed")
+        raise HTTPException(status_code=409,detail="Could not queue original. Verify storage and draft state.")
 
 @router.post("/ingest")
 async def ingest_document(request: IngestRequest, authorization: Optional[str] = Header(default=None)):
@@ -63,8 +111,13 @@ async def ingest_document(request: IngestRequest, authorization: Optional[str] =
         doc_id = str(UUID(request.doc_id))
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid document ID")
-    if not request.text.strip() or len(request.text) > 150000:
-        raise HTTPException(status_code=400, detail="Provide readable text of up to 150000 characters.")
+    claimed_hash = (request.metadata or {}).get("original_sha256")
+    if len(request.text) > 150000 or (not request.text.strip() and not claimed_hash):
+        raise HTTPException(status_code=400, detail="Provide readable text or a checksum-verified original file.")
+    if claimed_hash is not None:
+        import re
+        if not isinstance(claimed_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", claimed_hash):
+            raise HTTPException(status_code=400, detail="Invalid original checksum.")
     try:
         db = get_supabase_client()
         doc = knowledge_document(db,doc_id,actor_role)
@@ -72,9 +125,15 @@ async def ingest_document(request: IngestRequest, authorization: Optional[str] =
             raise HTTPException(status_code=409, detail="Only private drafts may be indexed.")
         if str(doc.get("uploaded_by")) != user["id"]:
             require_document_manager(user["id"],"edit")
-        if doc.get("extracted_text") is not None and doc["extracted_text"] != request.text.strip():
+        import asyncio
+        try:
+            extraction = await asyncio.to_thread(canonical_result_for_draft,db,doc,request.text,claimed_hash)
+            canonical=extraction["text"]
+        except ValueError as error:
+            raise HTTPException(status_code=422,detail="Original file validation or extraction failed; review required.") from error
+        if doc.get("extracted_text") is not None and doc["extracted_text"] != canonical:
             raise HTTPException(status_code=409, detail="Create a new revision to edit indexed text.")
-        chunk_count = await rag_service.ingest_document(doc_id=doc_id,text=request.text)
+        chunk_count = await rag_service.ingest_document(doc_id=doc_id,text=canonical,metadata=extraction)
         return {"status":"stored","chunks_created":chunk_count}
     except HTTPException:
         raise

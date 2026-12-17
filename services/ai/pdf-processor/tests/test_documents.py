@@ -62,10 +62,10 @@ class TestPageCounting:
 class TestExtractServiceErrors:
     @pytest.mark.anyio
     async def test_extractor_unavailable_is_mapped(self, monkeypatch):
-        def boom(data, fmt):
+        async def boom(data, fmt):
             raise ServiceError("EXTRACTOR_UNAVAILABLE", "not installed", 503)
 
-        monkeypatch.setattr(pdf_service, "_extract_content", boom)
+        monkeypatch.setattr(pdf_service, "_execute_worker", boom)
         with pytest.raises(ServiceError) as ei:
             await pdf_service.extract_from_bytes(VALID_PDF_HEADER, "markdown")
         assert ei.value.code == "EXTRACTOR_UNAVAILABLE"
@@ -73,10 +73,10 @@ class TestExtractServiceErrors:
 
     @pytest.mark.anyio
     async def test_empty_text_is_mapped(self, monkeypatch):
-        def empty(data, fmt):
+        async def empty(data, fmt):
             raise ServiceError("EMPTY_DOCUMENT", "no text", 422)
 
-        monkeypatch.setattr(pdf_service, "_extract_content", empty)
+        monkeypatch.setattr(pdf_service, "_execute_worker", empty)
         with pytest.raises(ServiceError) as ei:
             await pdf_service.extract_from_bytes(VALID_PDF_HEADER, "markdown")
         assert ei.value.code == "EMPTY_DOCUMENT"

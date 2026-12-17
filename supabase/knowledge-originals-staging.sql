@@ -1,0 +1,1 @@
+-- Superseded. Use infra/supabase/migrations/20261216000001_knowledge_original_files.sql after release approval.
