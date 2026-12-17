@@ -94,3 +94,8 @@ Original PDF draft creation, direct signed upload, ownership and byte validation
 
 ## OCR runner repository correction
 - Run 49841845845 / job 153577518919 reported Microsoft Ubuntu repository HTTP 403 during apt update (before OCR). Restrict this job's apt invocations to the existing Ubuntu deb822 source file via job-local sourceparts and /dev/null sourcelist. Keep Ubuntu signature verification unchanged; no global runner source edits. Actual hybrid OCR result pending. No production changes.
+
+## 2026-12-17 | Hybrid client and source collection
+- PR run 49843470043 passed the Ubuntu install and started Docling. Job 153583269945 then failed in extraction before the first conversion request. OpenDataLoader 2.6.0 builds CLI arguments from strings. Pass the 120000 ms hybrid timeout as a string. Retain sanitization, loopback restriction and disabled fallback.
+- Standalone local English Tesseract read the amount, date, section and Tagalog sentence from both fixture images. Hybrid CI now checks those fields, both languages and pip compatibility, records separate server and worker CPU and high-water RSS, and saves fixture bytes and structured results. Awaiting runtime result.
+- Added HTTPS Senate archive fallback for Republic Acts, HTTP status and transport diagnostics, and rejection of challenge pages and missing act identities. Successful downloads still require review. No production writes.

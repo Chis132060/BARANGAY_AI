@@ -176,8 +176,10 @@ jobs:
           test -d "$tessdir"
           curl --fail --location --retry 2 --max-time 60 https://raw.githubusercontent.com/tesseract-ocr/tessdata/4.00/tgl.traineddata -o /tmp/tgl.traineddata
           sudo install -m 0644 /tmp/tgl.traineddata "$tessdir/tgl.traineddata"
+          tesseract --list-langs | grep -x eng
           tesseract --list-langs | grep -x tgl
-          python -m pip install -r services/ai/pdf-processor/requirements.txt "opendataloader-pdf[hybrid]==2.6.0" reportlab==4.4.4
+          python -m pip install -r services/ai/pdf-processor/requirements.txt "opendataloader-pdf[hybrid]==2.6.0" reportlab==4.4.4 psutil==7.1.3
+          python -m pip check
       - name: Execute real hybrid OCR with CPU and time limits
         working-directory: services/ai/pdf-processor
         env:
@@ -197,7 +199,9 @@ jobs:
             sleep 2
           done
           curl -fsS http://127.0.0.1:5002/openapi.json >/dev/null
-          PYTHONPATH=. /usr/bin/time -v python tests/hybrid_runtime.py 2>&1 | tee qa-evidence/ocr-results.log
+          python -m pip freeze > qa-evidence/dependencies.txt
+          tesseract --list-langs > qa-evidence/languages.txt
+          HYBRID_PID="$pid" PYTHONPATH=. /usr/bin/time -v python tests/hybrid_runtime.py 2>&1 | tee qa-evidence/ocr-results.log
       - name: Preserve OCR runtime evidence
         if: always()
         uses: actions/upload-artifact@v4

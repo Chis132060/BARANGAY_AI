@@ -169,7 +169,7 @@ class OpenDataLoaderService:
                 endpoint = urlparse(settings.PDF_HYBRID_URL)
                 if endpoint.scheme != "http" or endpoint.hostname not in {"127.0.0.1", "localhost", "::1"} or endpoint.username or endpoint.password:
                     raise ServiceError("INVALID_HYBRID_CONFIG", "Hybrid backend must be local.", 503)
-                kwargs.update(hybrid="docling-fast", hybrid_mode="auto", hybrid_url=settings.PDF_HYBRID_URL, hybrid_timeout=120000, hybrid_fallback=False)
+                kwargs.update(hybrid="docling-fast", hybrid_mode="auto", hybrid_url=settings.PDF_HYBRID_URL, hybrid_timeout="120000", hybrid_fallback=False)
             opendataloader_pdf.convert(**kwargs, sanitize=True)
 
             # Primary output file: <pdf_stem><suffix>

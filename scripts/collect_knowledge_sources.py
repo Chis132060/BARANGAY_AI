@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlparse
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 
 MAX_BYTES=10*1024*1024
@@ -50,6 +51,8 @@ def fetch(url):
             kind="html"
         else:
             raise ValueError("Unsupported document content")
+        if kind=="html" and re.search(br"<title[^>]*>\s*(?:just a moment|access denied|captcha|request rejected|attention required|forbidden|page not found)", data[:16384], re.I):
+            raise ValueError("HTML challenge or error page")
         return data,kind,response.geturl()
 
 class CandidateText(HTMLParser):
@@ -101,9 +104,24 @@ def collect(row,out,fetcher=fetch):
     errors=[]
     # Prefer explicitly discovered official PDF alternatives, never manufacture PDFs.
     urls=list(dict.fromkeys([*(row.get("alternative_urls") or []),row["source_url"]]))
-    for url in urls:
+    act=re.fullmatch(r"RA (\d{3,5})", number)
+    if act:
+        # Senate Legislative Reference Bureau links to the signed act in this archive.
+        # Probe over HTTPS only. Success still requires a subsequent identity review.
+        urls.append(f"https://legacy.senate.gov.ph/republic_acts/ra%20{act[1]}.pdf")
+    for url in dict.fromkeys(urls):
         try:
             data,kind,final_url=fetcher(url)
+            if kind=="html" and url.lower().endswith(".pdf"):
+                raise ValueError("Expected PDF but received HTML")
+            if kind=="html" and act:
+                parser=CandidateText()
+                parser.feed(data.decode("utf-8",errors="replace"))
+                visible=parser.result()
+                if not re.search(rf"Republic\s+Act\s+(?:No\.?\s*)?{act[1]}\b",visible,re.I) or not re.search(r"\bsec(?:tion)?\.?\s+1\b",visible,re.I):
+                    raise ValueError("No matching act or opening section in HTML")
+            if errors:
+                record["attempts"]=errors
             name=key+"-"+sha(data)[:12]+"."+kind
             path=out/name
             path.write_bytes(data)
@@ -123,7 +141,15 @@ def collect(row,out,fetcher=fetch):
                 record["extraction_note"]="Extraction failed: "+type(error).__name__
             return record
         except (OSError,ValueError,TimeoutError) as error:
-            errors.append({"url":url,"error":type(error).__name__})
+            failure={"url":url,"error":type(error).__name__}
+            if isinstance(error,HTTPError):
+                failure["http_status"]=error.code
+                error.close()
+            elif isinstance(error,URLError):
+                failure["reason"]=type(error.reason).__name__
+            elif isinstance(error,ValueError):
+                failure["reason"]=str(error)[:120]
+            errors.append(failure)
     return {**record,"collection_status":"download_failed","attempts":errors}
 
 def main():
