@@ -1,5 +1,7 @@
 """Exercise local Supabase Auth, private Storage, queue, pgvector and hybrid retrieval."""
 import asyncio
+import json
+import runpy
 import hashlib
 import io
 import os
@@ -116,6 +118,23 @@ for i,(kind,body,term) in enumerate(cases):
     assert category==["environment","health","welfare","welfare"][i],category
     print(kind,"indexed and activated",round(time.monotonic()-start,3),"seconds",flush=True)
 
+# Load the production validator without initializing cloud provider SDKs.
+validator = runpy.run_path("apps/api/services/ai/grounding/response_validator.py")["ResponseValidator"]()
+answers = {
+    "txt": ("Tuwing Lunes ang koleksyon.", "Tuwing Biyernes ang koleksyon."),
+    "md": ("Appointments open on Friday.", "Appointments open on Tuesday."),
+    "pdf": ("Ang ayuda kay 1500 pesos.", "Ang ayuda kay 9000 pesos."),
+    "docx": ("Applicants must submit a transcript.", "Under Section 99, submit a transcript."),
+}
+
+
+def candidate(hit, statement, quote, source):
+    data = dict(answer=statement, sources=[source], confidence=0.95,
+                claims=[dict(statement=statement, quote=quote, source=source)])
+    raw = json.dumps(data)
+    return validator.validate_candidate(raw, json.loads(raw), [str(hit["id"])], [hit], False)
+
+
 for doc_id,(kind,body,term) in zip(ids,cases):
     assert asyncio.run(hybrid_retriever._keyword_search(term))[0]["doc_id"]==doc_id
     assert asyncio.run(hybrid_retriever._vector_search(term))[0]["doc_id"]==doc_id
@@ -126,6 +145,13 @@ for doc_id,(kind,body,term) in zip(ids,cases):
     assert citation.endswith("/"+kind) and (kind!="pdf" or "p. 1" in citation)
     claim={"statement":body,"quote":body,"source":hit["id"]}
     assert check_document_claims({"claims":[claim],"answer":body,"sources":[hit["id"]]}, {hit["id"]:hit["content"]})
+    good, bad = answers[kind]
+    key = str(hit["id"])
+    assert candidate(hit, good, body, key) == [citation]
+    assert candidate(hit, bad, body, key) is None
+    assert candidate(hit, good, body, "invented") is None
+    assert candidate(hit, good, "Invented evidence.", key) is None
+    print(kind, "scripted answer acceptance and rejection passed", flush=True)
     print(kind,"keyword, vector, hybrid top-1 and extractive evidence passed",citation,flush=True)
 db.rpc("set_knowledge_publication",{"p_doc_id":ids[0],"p_status":"archived"}).execute()
 assert all(r["doc_id"]!=ids[0] for r in asyncio.run(hybrid_retriever.retrieve(cases[0][2])))

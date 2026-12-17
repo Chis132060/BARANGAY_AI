@@ -9,6 +9,27 @@ def numbers(value):
     # Normalize digit grouping, but preserve decimals and date punctuation.
     return {m.replace(",","") for m in re.findall(r"\d+(?:,\d{3})*(?:\.\d+)?(?:[/-]\d+)*%?",str(value))}
 
+_WEEKDAYS = {
+    alias: day
+    for day, aliases in enumerate((
+        "monday mondays lunes", "tuesday tuesdays martes",
+        "wednesday wednesdays miyerkules mierkules",
+        "thursday thursdays huwebes hwebes", "friday fridays biyernes biernes",
+        "saturday saturdays sabado", "sunday sundays linggo domingo",
+    ))
+    for alias in aliases.split()
+}
+
+
+def weekdays(value):
+    # Bare "linggo" can also mean week. Only treat it as Sunday in day phrases.
+    text = norm(value)
+    days = {_WEEKDAYS[w] for w in re.findall(r"\w+", text) if w in _WEEKDAYS and w != "linggo"}
+    if re.search(r"\b(?:tuwing|araw ng|sa) linggo\b", text):
+        days.add(_WEEKDAYS["linggo"])
+    return days
+
+
 def references(value):
     # Bind amounts, section numbers and statutory identifiers to their units.
     result=set()
@@ -45,6 +66,7 @@ def check_document_claims(data,evidence):
             return False
         if not numbers(statement)<=numbers(quote) or not references(statement)<=references(quote):
             return False
+        if not weekdays(statement) <= weekdays(quote): return False
         used.add(source)
         statements.append(statement)
     # Prevent uncited extra claims elsewhere in the answer. This is not

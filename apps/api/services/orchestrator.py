@@ -13,7 +13,6 @@ from services.ai.interfaces import AIRequest
 from services.ai.grounding import ContextValidator, ResponseValidator
 from services.guard_service import check_input, check_output
 from services.ingestion.draft_ingestion import _chunk_document
-from services.ingestion.claim_evidence import check_document_claims, citation_label
 from services.supabase_service import get_supabase_client
 
 # Generation 2 Imports
@@ -201,7 +200,6 @@ class BoundedOrchestrator:
         final_form_type = None
         final_form_schema = None
         accepted = False
-        document_evidence={str(c["id"]):c["content"] for c in valid_chunks}
         
         for iteration in range(self.MAX_ITERATIONS):
             try:
@@ -215,20 +213,18 @@ class BoundedOrchestrator:
                 data = json.loads(content)
                 
                 proposed_answer = data.get("answer", "")
-                proposed_citations = data.get("sources", [])
                 proposed_confidence = float(data.get("confidence", 0.5))
                 proposed_form_type = data.get("form_type")
                 proposed_form_schema = data.get("form_schema")
                 
                 # UNIVERSAL GROUNDING VALIDATION (Never Bypassed)
-                val_result = self.response_validator.validate(ai_response.content, allowed_source_ids)
-                
-                claims_ok = (not valid_chunks or (bool(tool_results) and bool(proposed_citations) and all(s not in document_evidence for s in proposed_citations)) or check_document_claims(data,document_evidence))
-                if val_result.is_valid and claims_ok:
+                citations = self.response_validator.validate_candidate(
+                    ai_response.content, data, allowed_source_ids, valid_chunks, bool(tool_results)
+                )
+                if citations is not None:
                     accepted = True
                     final_answer = proposed_answer
-                    labels={str(c["id"]):citation_label(c) for c in valid_chunks}
-                    final_citations = [labels.get(s,s) for s in proposed_citations]
+                    final_citations = citations
                     final_confidence = proposed_confidence
                     final_form_type = proposed_form_type
                     final_form_schema = proposed_form_schema

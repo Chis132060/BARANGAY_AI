@@ -32,3 +32,12 @@ class ClaimEvidenceTests(unittest.TestCase):
             claim={"statement":answer,"quote":quote,"source":"c"}
             with self.subTest(answer=answer):
                 self.assertEqual(check_document_claims({"answer":answer,"claims":[claim],"sources":["c"]},{"c":quote}),expected)
+
+    def test_collection_day_must_match_across_languages(self):
+        quote = "Recycling collection is on Monday."
+        for day, expected in (("Friday", False), ("Biyernes", False), ("Lunes", True)):
+            answer = f"Tuwing {day} ang koleksyon."
+            claim = dict(statement=answer, quote=quote, source="c")
+            data = dict(answer=answer, claims=[claim], sources=["c"])
+            with self.subTest(day=day):
+                self.assertEqual(check_document_claims(data, {"c":quote}), expected)

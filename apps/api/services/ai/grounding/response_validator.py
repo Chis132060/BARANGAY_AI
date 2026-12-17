@@ -82,3 +82,18 @@ class ResponseValidator:
             
         # If all pass
         return ValidationResult(True, "PASS", [])
+
+    def validate_candidate(self, content, data, allowed_ids, chunks, has_tools):
+        """Return display citations on acceptance, or None to retry generation."""
+        from services.ingestion.claim_evidence import check_document_claims, citation_label
+
+        if not self.validate(content, allowed_ids).is_valid:
+            return None
+        sources = data.get("sources", [])
+        documents = {str(chunk["id"]): chunk for chunk in chunks}
+        tool_only = has_tools and sources and all(s not in documents for s in sources)
+        if documents and not tool_only:
+            evidence = {key: chunk["content"] for key, chunk in documents.items()}
+            if not check_document_claims(data, evidence):
+                return None
+        return [citation_label(documents[s]) if s in documents else s for s in sources]
