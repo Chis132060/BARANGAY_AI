@@ -110,17 +110,51 @@ class HybridRetriever:
         if acts:
             return ["RA " + number for number in acts[:5]]
         cleaned = re.sub(r"^(?:(?:what (?:is|are)|can you explain|tell me about|explain|how (?:do|can) i|unsa(?:y)? (?:ang|pasabot sa)|ano ang|ano ang ibig sabihin ng|paano ang)\s+)", "", query.strip(), flags=re.I).strip(" ?!.")
+        # Extract meaningful non-stopword terms (stripping common Filipino/Cebuano/English filler words)
+        # so websearch_to_tsquery('english', ...) matches English/Taglish chunks even without vector fallback.
+        stop = {
+            "ano", "anong", "ang", "mga", "saan", "ako", "puwede", "puwedeng", "pwede", "pwedeng", "humingi", "ng",
+            "sa", "na", "at", "ay", "o", "para", "kung", "may", "kapag", "paano", "papaano", "sino", "sinong", "bakit",
+            "kailan", "gagawin", "gawin", "kumuha", "tungkol", "ilalim", "pagkakaiba", "kaso", "dito", "doon", "ni",
+            "nang", "ko", "mo", "mong", "po", "opo", "ba", "akong", "ibang", "tanong", "naman", "lang", "din", "rin",
+            "kasi", "pero", "tapos", "gusto", "meron", "wala", "kaya", "makakaya", "magagawa", "tulong",
+            "sumasakop", "sakop", "batas", "balaod", "anak", "namin", "naming", "libre", "bawal", "ito", "iyan",
+            "unsa", "unsay", "asa", "unsaon", "kinsa", "ngano", "nganong", "ug", "og", "nga", "nimo", "nako",
+            "kanimo", "buhaton", "mahimo", "dinhi", "didto", "adunay", "naa", "dili", "ubos", "mahitungod", "balay",
+            "what", "does", "the", "are", "for", "how", "can", "you", "about", "with", "from", "that", "this",
+            "under", "cover", "prohibit", "between", "and", "or", "is", "in", "of", "to", "a", "an", "my", "me",
+            "act", "law", "laws", "code", "republic", "philippines", "philippine", "section", "article", "ordinance",
+            "revised", "expanded", "comprehensive", "national", "local", "program", "management", "assistance",
+        }
+        tokens = [t for t in re.findall(r"[A-Za-z0-9-]+", cleaned) if len(t) >= 2 and t.lower() not in stop]
         variants = [query.strip(), cleaned]
         if expanded_query and expanded_query.strip() != query.strip():
+            # Prioritize specific expanded Republic Act identifiers and discriminative official terms
+            # BEFORE broad raw-token OR queries so exact statutory matches never get crowded out.
+            added_tail = expanded_query[len(query):].strip() if expanded_query.startswith(query) else expanded_query
+            expanded_acts = list(dict.fromkeys(re.findall(r"\bRA\s+(\d{3,6})\b", added_tail, re.I)))
+            if expanded_acts:
+                variants.append(" OR ".join(f'"RA {n}"' for n in expanded_acts[:3]))
+            added_tokens = [
+                t for t in re.findall(r"[A-Za-z0-9-]+", added_tail)
+                if len(t) >= 3 and t.lower() not in stop and t.upper() != "RA" and not t.isdigit()
+            ]
+            if added_tokens:
+                variants.append(" OR ".join(dict.fromkeys(added_tokens[:6])))
             variants.append(expanded_query.strip())
-        return list(dict.fromkeys(v for v in variants if v))[:3]
+        if tokens:
+            if len(tokens) >= 2:
+                variants.append(" OR ".join(dict.fromkeys(tokens[:6])))
+            else:
+                variants.append(tokens[0])
+        return list(dict.fromkeys(v for v in variants if v))[:6]
 
     async def _keyword_search(self, query: str, limit: int = 20, expanded_query: str = "") -> List[Dict[str, Any]]:
         """Exact full-text retrieval; statutory identifiers are language independent."""
         try:
             terms = self.keyword_queries(query, expanded_query)
             matches = {}
-            for term in terms[:5]:
+            for term in terms[:6]:
                 response = self.supabase.rpc("keyword_search_chunks", {"search_term": term, "match_count": limit}).execute()
                 for row in self._filter_public_active_chunks(response.data or []):
                     if float(row.get("rank") or 0) > 0:
@@ -171,6 +205,35 @@ class HybridRetriever:
         candidates = list(merged_dict.values())
         if not candidates:
             return []
+
+        # Deterministic hybrid relevance scoring (crucial when local CrossEncoder DLL is unavailable).
+        # Boosts exact statutory/title matches, expanded terminology overlap, FTS rank, and vector similarity.
+        scoring_text = (expanded_query or query or "").lower()
+        target_acts = set(re.findall(r"\b(?:ra|r\.?\s*a\.?|republic\s+act)\s*(?:no\.?\s*)?(\d{3,6})\b", scoring_text, re.I))
+        target_terms = {
+            t for t in re.findall(r"[a-z0-9-]{3,}", scoring_text)
+            if t not in {
+                "the", "and", "for", "with", "that", "this", "from", "what", "how", "are",
+                "ang", "mga", "para", "kung", "ano", "anong", "paano", "saan", "unsa", "unsay",
+                "act", "law", "code", "republic", "philippines", "section", "article", "batas", "balaod",
+            }
+        }
+
+        def _hybrid_score(c: Dict[str, Any]) -> float:
+            title = str(c.get("document_title") or "").lower()
+            content = str(c.get("content") or "")[:600].lower()
+            score = float(c.get("similarity") or 0.0) * 2.0 + float(c.get("rank") or 0.0)
+            for num in target_acts:
+                if f"ra {num}" in title or f"republic act no. {num}" in title or f" {num}" in title:
+                    score += 5.0
+                elif f"ra {num}" in content or f"republic act no. {num}" in content:
+                    score += 2.5
+            title_hits = sum(1 for t in target_terms if t in title)
+            content_hits = sum(1 for t in target_terms if t in content)
+            score += title_hits * 1.4 + min(content_hits, 6) * 0.3
+            return score
+
+        candidates.sort(key=_hybrid_score, reverse=True)
 
         reranked = reranker.rerank(query, candidates, top_k=top_k)
         for rank, chunk in enumerate(reranked):

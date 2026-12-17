@@ -4,9 +4,10 @@ import os
 
 try:
     from sentence_transformers import CrossEncoder
-except ImportError:
+except (ImportError, OSError):
     # Reranking is an optional quality enhancement. The API must still start
-    # and can fall back to the original retrieval order on small/local setups.
+    # and can fall back to the original retrieval order on small/local setups
+    # or environments where native PyTorch DLL loading is blocked.
     CrossEncoder = None
 
 logger = logging.getLogger(__name__)

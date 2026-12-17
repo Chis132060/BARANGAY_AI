@@ -9,6 +9,7 @@ export async function GET(request:NextRequest) {
   try {
     const original=await readOriginalKnowledgeFile(id);
     if(!original) return NextResponse.json({error:"Original file is unavailable. Use the extracted text or official source instead."},{status:404});
+    const isPdf = original.mime === "application/pdf";
     const attachment=request.nextUrl.searchParams.get("download")==="1"||original.mime.includes("wordprocessingml")||original.mime==="text/html";
     const filename=original.filename.replace(/[^a-zA-Z0-9 ._-]/g,"_");
     const encoded=encodeURIComponent(original.filename).replace(/['()*]/g,c=>"%"+c.charCodeAt(0).toString(16));
@@ -18,7 +19,7 @@ export async function GET(request:NextRequest) {
       "Content-Disposition":(attachment?"attachment":"inline")+'; filename="'+filename+'"; filename*=UTF-8'+String.fromCharCode(39,39)+encoded,
       "Cache-Control":"private, no-store",
       "X-Content-Type-Options":"nosniff",
-      "Content-Security-Policy":"sandbox"
+      "Content-Security-Policy": isPdf && !attachment ? "default-src 'none'; object-src 'self'; frame-ancestors 'self'" : "sandbox"
     }});
   } catch {
     return NextResponse.json({error:"Original file unavailable or access denied."},{status:403});

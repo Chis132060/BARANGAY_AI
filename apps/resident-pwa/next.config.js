@@ -79,6 +79,7 @@ const withPWA = require("@ducanh2912/next-pwa").default({
 });
 
 const nextConfig = {
+  ...(process.env.NEXT_DIST_DIR ? { distDir: process.env.NEXT_DIST_DIR } : {}),
   reactStrictMode: true,
   // Keep below Vercel function request-body limit, including multipart overhead.
   experimental: { serverActions: { bodySizeLimit: "4mb" } },

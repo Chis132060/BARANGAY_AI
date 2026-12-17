@@ -16,7 +16,8 @@ function fixture({mode="legacy",role="Super Admin",allowed=true,authenticated=tr
  let result;
  if(table==="users")result={data:{role:{name:role}},error:null};
  else if(table==="knowledge_processing_jobs")result=mode==="jobsMissing"?{data:null,error:{code:"PGRST205"}}:mode==="jobsDenied"?{data:null,error:{code:"42501"}}:{data:[{doc_id:id,state:"indexing",error_code:null}].filter(d=>!this.audiences||this.audiences.includes(d.doc_id)),error:null};
- else if(table==="knowledge_chunks")result={data:[{chunk_index:0,content:"Synthetic recovered text"}],error:null};
+ else if(table==="knowledge_original_files")result=mode==="originalsMissing"||mode==="jobsMissing"?{data:null,error:{code:"PGRST205"}}:mode==="originalsDenied"?{data:null,error:{code:"42501"}}:{data:[{doc_id:id,original_filename:"ra-9994.pdf",mime_type:"application/pdf",size_bytes:4096}].filter(d=>!this.audiences||this.audiences.includes(d.doc_id)),error:null};
+ else if(table==="knowledge_chunks")result={data:[{doc_id:id,chunk_index:0,content:"Synthetic recovered text"}],error:null};
  else if(table==="knowledge_docs"){
  if(mode==="denied")result={data:null,error:{code:"42501",message:"permission denied"}};
  else if(mode==="legacy"&&this.fields.includes("description"))result={data:null,error:missing};

@@ -8,7 +8,7 @@ import { checkOriginalName, inspectOriginalFile, isOriginalType, originalMime } 
 type Audience = "public" | "staff" | "admin";
 type SourceType = "txt" | "md" | "manual" | "pdf" | "docx" | "html";
 type Action = "canView" | "canCreate" | "canEdit" | "canApprove";
-type DraftInput = { title: string; audience: Audience; sourceType: SourceType; text: string; description?: string; sourceReference?: string; revisionOf?: string; autoPublishReviewed?: boolean };
+type DraftInput = { title: string; audience: Audience; sourceType: SourceType; text: string; description?: string; sourceReference?: string; category?: string; revisionOf?: string; autoPublishReviewed?: boolean };
 
 async function authorizeActor(action: Action) {
   const session = createClient();
@@ -50,7 +50,32 @@ const IMPORTED_CATALOG_ACTIVE: Record<string,string> = {"dfb80b49-8ab8-4f66-9548
 const LEGACY_FIELDS = "id,title,source_type,audience,status,created_at";
 const MODERN_FIELDS = "id,title,source_type,audience,status,created_at,description,source_reference,revision_of,extracted_text";
 type LegacyKnowledgeRow = {id:string;title:string;source_type:string;audience:Audience;status:string;created_at:string};
-type KnowledgeRow = LegacyKnowledgeRow & {description:string|null;source_reference:string|null;revision_of:string|null;extracted_text:string|null};
+type KnowledgeRow = LegacyKnowledgeRow & {description:string|null;source_reference:string|null;revision_of:string|null;extracted_text:string|null;category?:string|null;file_url?:string|null};
+type OriginalFileInfo = {filename:string;mime_type:string;size_bytes:number};
+type IndexStatusRow = {doc_id:string;total_chunks:number;indexed_chunks:number;pending_jobs:number;failed_jobs:number;approved_chunks:number};
+type ProcessingJobRow = {doc_id:string;state:string;error_code:string|null};
+
+function resolveSourceReference(sourceRef: string | null | undefined, fileUrl?: string | null): string | null {
+  if (typeof sourceRef === "string" && sourceRef.trim()) return sourceRef.trim();
+  if (typeof fileUrl === "string" && /^https?:\/\//i.test(fileUrl.trim())) return fileUrl.trim();
+  return null;
+}
+
+function buildDocumentSummary(description: string | null | undefined, text: string | null | undefined): {
+  summary: string;
+  summary_source: "stored_summary" | "extracted_summary" | "chunk_summary" | "none";
+} {
+  const stored = typeof description === "string" ? description.trim() : "";
+  if (stored) return { summary: stored, summary_source: "stored_summary" };
+  const raw = typeof text === "string" ? text.trim() : "";
+  if (!raw) return { summary: "", summary_source: "none" };
+  if (raw.length <= 1600) return { summary: raw, summary_source: "chunk_summary" };
+  const cutoff = raw.slice(0, 1600);
+  const para = cutoff.lastIndexOf("\n\n");
+  const sentence = cutoff.lastIndexOf(". ");
+  const cut = para > 900 ? para : sentence > 900 ? sentence + 1 : 1600;
+  return { summary: cutoff.slice(0, cut).trim() + "…", summary_source: "extracted_summary" };
+}
 function missingKnowledgeSchema(error: {code?: string; message?: string} | null) {
   return !!error && ["42703", "PGRST204"].includes(error.code || "") &&
     /description|source_reference|revision_of|extracted_text/.test(error.message || "");
@@ -94,7 +119,7 @@ export async function listKnowledgeDocuments() {
     if (legacy.error) throw new Error("Knowledge documents could not be loaded.");
     const documents = ((legacy.data ?? []) as unknown as LegacyKnowledgeRow[])
       .filter(doc => ["public","staff","admin"].includes(doc.audience) && (doc.audience !== "admin" || actor.canReadAdmin))
-      .map(doc => ({...doc,description:null,source_reference:null,revision_of:null,index:null}));
+      .map(doc => ({...doc,description:null,source_reference:null,revision_of:null,summary:"",summary_source:"none" as const,original_available:false,original_file:null,index:null,processing:null}));
     return {migrationReady:false,documents};
   }
   const access = {...actor,admin:createAdminClient()};
@@ -103,7 +128,10 @@ export async function listKnowledgeDocuments() {
     if (!access.canReadAdmin) query = query.in("audience", ["public", "staff"]);
     return query;
   };
-  let modern = await readList(LEGACY_FIELDS + ",description,source_reference,revision_of,category");
+  let modern = await readList(LEGACY_FIELDS + ",description,source_reference,revision_of,category,file_url");
+  if (modern.error && ["42703","PGRST204"].includes(modern.error.code)) {
+    modern = await readList(LEGACY_FIELDS + ",description,source_reference,revision_of,file_url");
+  }
   if (modern.error && ["42703","PGRST204"].includes(modern.error.code)) {
     modern = await readList(LEGACY_FIELDS + ",description,source_reference,revision_of");
   }
@@ -118,30 +146,90 @@ export async function listKnowledgeDocuments() {
   }
   // Never infer publication or index readiness from legacy active status.
   docs = docs.filter(doc => ["public", "staff", "admin"].includes(doc.audience) && (doc.audience !== "admin" || access.canReadAdmin));
-  const states: Array<{doc_id:string;total_chunks:number;indexed_chunks:number;pending_jobs:number;failed_jobs:number;approved_chunks:number}> = [];
-  if (migrationReady) {
-    for (let i = 0; i < Math.max(1, docs.length); i += 50) {
-      const { data: status, error: statusError } = await access.admin.rpc("knowledge_index_status", {
-        p_doc_ids: docs.slice(i,i+50).map(doc=>doc.id),
-      });
+  const states: IndexStatusRow[] = [];
+  const jobs: ProcessingJobRow[] = [];
+  const originals = new Map<string, OriginalFileInfo>();
+  const chunkSummaries = new Map<string, string>();
+  if (migrationReady && docs.length > 0) {
+    const docIdBatches: string[][] = [];
+    for (let i = 0; i < docs.length; i += 50) docIdBatches.push(docs.slice(i, i + 50).map(d => d.id));
+    const missingDescIds = docs.filter(d => !d.description || !d.description.trim()).map(d => d.id);
+    const missingDescBatches: string[][] = [];
+    for (let i = 0; i < missingDescIds.length; i += 50) missingDescBatches.push(missingDescIds.slice(i, i + 50));
+
+    // Fetch index status, processing jobs, original file availability, and lightweight
+    // first-chunk summary previews concurrently so opening View is instant without blocking.
+    const [indexResults, jobResults, originalResults, summaryResults] = await Promise.all([
+      Promise.all(docIdBatches.map(ids => access.admin.rpc("knowledge_index_status", { p_doc_ids: ids }))),
+      Promise.all(docIdBatches.map(ids => access.admin.from("knowledge_processing_jobs").select("doc_id,state,error_code").in("doc_id", ids))),
+      Promise.all(docIdBatches.map(ids => access.admin.from("knowledge_original_files").select("doc_id,original_filename,mime_type,size_bytes").in("doc_id", ids))),
+      Promise.all(missingDescBatches.map(ids => access.admin.from("knowledge_chunks").select("doc_id,chunk_index,content").eq("chunk_index", 0).in("doc_id", ids))),
+    ]);
+
+    for (const { data: status, error: statusError } of indexResults) {
       if (statusError) {
         if (!missingIndexRpc(statusError)) throw new Error("Index status unavailable.");
         migrationReady = false;
         break;
       }
-      states.push(...(status ?? []));
+      states.push(...((status ?? []) as IndexStatusRow[]));
+    }
+    for (const { data, error } of jobResults) {
+      if (error) {
+        if (["42P01", "PGRST205"].includes(error.code)) break;
+        throw new Error("Processing status unavailable.");
+      }
+      jobs.push(...((data ?? []) as ProcessingJobRow[]));
+    }
+    for (const { data, error } of originalResults) {
+      if (error) {
+        if (["42P01", "PGRST205"].includes(error.code)) break;
+        throw new Error("Original file status unavailable.");
+      }
+      for (const row of (data ?? []) as Array<{doc_id:string;original_filename:string;mime_type:string;size_bytes:number}>) {
+        originals.set(row.doc_id, {
+          filename: row.original_filename || "original",
+          mime_type: row.mime_type || "application/octet-stream",
+          size_bytes: Number(row.size_bytes) || 0,
+        });
+      }
+    }
+    for (const { data, error } of summaryResults) {
+      if (error) continue;
+      for (const row of (data ?? []) as Array<{doc_id:string;chunk_index:number;content:string}>) {
+        if (row.doc_id && typeof row.content === "string" && !chunkSummaries.has(String(row.doc_id))) {
+          chunkSummaries.set(String(row.doc_id), row.content);
+        }
+      }
+    }
+  } else if (migrationReady) {
+    const { error: statusError } = await access.admin.rpc("knowledge_index_status", { p_doc_ids: [] });
+    if (statusError) {
+      if (!missingIndexRpc(statusError)) throw new Error("Index status unavailable.");
+      migrationReady = false;
     }
   }
-  const jobs: Array<{doc_id:string;state:string;error_code:string|null}> = [];
-  if (migrationReady) {
-    for(let i=0;i<docs.length;i+=50) {
-      const {data,error}=await access.admin.from("knowledge_processing_jobs").select("doc_id,state,error_code").in("doc_id",docs.slice(i,i+50).map(d=>d.id));
-      if(error) { if(["42P01","PGRST205"].includes(error.code)) break; throw new Error("Processing status unavailable."); }
-      jobs.push(...(data??[]));
-    }
-  }
+  const stateMap = new Map(states.map(s => [s.doc_id, s]));
+  const jobMap = new Map(jobs.map(j => [j.doc_id, j]));
   // Do not return extracted_text, reviewer identity or internal job leases.
-  return {migrationReady, documents:docs.map(({extracted_text: _text,...doc}) => ({...doc,index:migrationReady ? states.find(s=>s.doc_id===doc.id) ?? null : null,processing:jobs.find(j=>j.doc_id===doc.id)??null}))};
+  return {
+    migrationReady,
+    documents: docs.map(({ extracted_text: _text, file_url, ...doc }) => {
+      const originalFile = originals.get(doc.id) ?? null;
+      const resolvedSource = resolveSourceReference(doc.source_reference, file_url);
+      const { summary, summary_source } = buildDocumentSummary(doc.description, chunkSummaries.get(doc.id));
+      return {
+        ...doc,
+        source_reference: resolvedSource,
+        summary,
+        summary_source,
+        original_available: Boolean(originalFile),
+        original_file: originalFile,
+        index: migrationReady ? stateMap.get(doc.id) ?? null : null,
+        processing: jobMap.get(doc.id) ?? null,
+      };
+    }),
+  };
 }
 
 export async function viewKnowledgeDocument(id: string) {
@@ -190,38 +278,100 @@ export async function viewKnowledgeDocument(id: string) {
       return assembleKnowledgeDocument(doc,recovered);
     }
     access = {...actor,admin:createAdminClient()};
+    const chunks: Array<{ chunk_index: number; content: string }> = [];
+    for (let offset = 0; ; offset += 200) {
+      const { data, error } = await access.admin.from("knowledge_chunks")
+        .select("chunk_index,content").eq("doc_id", id).order("chunk_index", { ascending: true })
+        .range(offset, offset + 199);
+      if (error) {
+        console.warn("Knowledge view failed", {stage:"stored-text",code:error.code?.match(/^[A-Z0-9_]{1,20}$/)?.[0] ?? "unknown"});
+        throw new Error("The indexed document text could not be loaded.");
+      }
+      chunks.push(...(data ?? []));
+      if (!data || data.length < 200) break;
+      if (chunks.length > 2000) throw new Error("Document is too large for the in-app editor.");
+    }
+    return assembleKnowledgeDocument(doc, chunks, { originalFile: null, index: null, processing: null });
   } else {
     access = {...actor,admin:createAdminClient()};
-    doc = await readDoc(access,id,false);
-  }
-  const chunks: Array<{ chunk_index: number; content: string }> = [];
-  for (let offset = 0; ; offset += 200) {
-    const { data, error } = await access.admin.from("knowledge_chunks")
-      .select("chunk_index,content").eq("doc_id", id).order("chunk_index", { ascending: true })
-      .range(offset, offset + 199);
-    if (error) {
-      console.warn("Knowledge view failed", {stage:"stored-text",code:error.code?.match(/^[A-Z0-9_]{1,20}$/)?.[0] ?? "unknown"});
+    // Fetch document metadata, original file availability, index status, processing state,
+    // and bounded preview chunks concurrently instead of sequentially.
+    const [docResult, originalResult, indexResult, processingResult, chunkResult] = await Promise.all([
+      (async () => {
+        let res = await access.admin.from("knowledge_docs").select(MODERN_FIELDS + ",category,file_url").eq("id", id).maybeSingle();
+        if (res.error && ["42703", "PGRST204"].includes(res.error.code)) {
+          res = await access.admin.from("knowledge_docs").select(MODERN_FIELDS + ",file_url").eq("id", id).maybeSingle();
+        }
+        if (res.error && ["42703", "PGRST204"].includes(res.error.code)) {
+          res = await access.admin.from("knowledge_docs").select(MODERN_FIELDS).eq("id", id).maybeSingle();
+        }
+        return res;
+      })(),
+      access.admin.from("knowledge_original_files").select("doc_id,original_filename,mime_type,size_bytes").eq("doc_id", id).maybeSingle(),
+      access.admin.rpc("knowledge_index_status", { p_doc_ids: [id] }),
+      access.admin.from("knowledge_processing_jobs").select("doc_id,state,error_code").eq("doc_id", id).maybeSingle(),
+      access.admin.from("knowledge_chunks").select("chunk_index,content").eq("doc_id", id).order("chunk_index", { ascending: true }).range(0, 19),
+    ]);
+    const row = docResult.data as unknown as KnowledgeRow | null;
+    if (docResult.error || !row || !["public", "staff", "admin"].includes(row.audience) || (row.audience === "admin" && !access.canReadAdmin)) {
+      throw new Error("Document not found or not permitted.");
+    }
+    doc = { ...row, source_reference: resolveSourceReference(row.source_reference, row.file_url) };
+    const originalFile: OriginalFileInfo | null = !originalResult.error && originalResult.data
+      ? {
+          filename: (originalResult.data as {original_filename?:string}).original_filename || "original",
+          mime_type: (originalResult.data as {mime_type?:string}).mime_type || "application/octet-stream",
+          size_bytes: Number((originalResult.data as {size_bytes?:number}).size_bytes) || 0,
+        }
+      : null;
+    const indexRow: IndexStatusRow | null = !indexResult.error && Array.isArray(indexResult.data) && indexResult.data[0]
+      ? (indexResult.data[0] as IndexStatusRow)
+      : null;
+    const processingRow: ProcessingJobRow | null = !processingResult.error && processingResult.data
+      ? (processingResult.data as ProcessingJobRow)
+      : null;
+    if (chunkResult.error && !doc.extracted_text) {
+      console.warn("Knowledge view failed", {stage:"stored-text",code:chunkResult.error.code?.match(/^[A-Z0-9_]{1,20}$/)?.[0] ?? "unknown"});
       throw new Error("The indexed document text could not be loaded.");
     }
-    chunks.push(...(data ?? []));
-    if (!data || data.length < 200) break;
-    if (chunks.length > 2000) throw new Error("Document is too large for the in-app editor.");
+    const chunks = (chunkResult.data ?? []) as Array<{ chunk_index: number; content: string }>;
+    return assembleKnowledgeDocument(doc, chunks, { originalFile, index: indexRow, processing: processingRow });
   }
-  return assembleKnowledgeDocument(doc,chunks);
 }
 
-function assembleKnowledgeDocument(doc: KnowledgeRow,chunks: Array<{chunk_index:number;content:string}>) {
+function assembleKnowledgeDocument(
+  doc: KnowledgeRow,
+  chunks: Array<{chunk_index:number;content:string}>,
+  meta?: { originalFile: OriginalFileInfo | null; index: IndexStatusRow | null; processing: ProcessingJobRow | null }
+) {
   // Original files are not stored by the legacy uploader. Reconstruct indexed
-  // text, removing exact overlapping chunk boundaries where possible.
-  let text = "";
-  for (const chunk of chunks) {
-    const next = chunk.content;
-    if (!text) { text = next; continue; }
-    let overlap = Math.min(220, text.length, next.length);
-    while (overlap >= 16 && !text.endsWith(next.slice(0, overlap))) overlap--;
-    text += overlap >= 16 ? next.slice(overlap) : "\n\n" + next;
+  // text only when extracted_text is absent, removing exact overlapping boundaries.
+  let text = typeof doc.extracted_text === "string" && doc.extracted_text.trim() ? doc.extracted_text : "";
+  const reconstructed = !(typeof doc.extracted_text === "string" && doc.extracted_text.trim());
+  if (reconstructed) {
+    for (const chunk of chunks) {
+      const next = chunk.content;
+      if (!text) { text = next; continue; }
+      let overlap = Math.min(220, text.length, next.length);
+      while (overlap >= 16 && !text.endsWith(next.slice(0, overlap))) overlap--;
+      text += overlap >= 16 ? next.slice(overlap) : "\n\n" + next;
+    }
   }
-  return { ...doc, text: typeof doc.extracted_text === "string" ? doc.extracted_text : text, reconstructed: typeof doc.extracted_text !== "string", chunkCount: chunks.length };
+  const { summary, summary_source } = buildDocumentSummary(doc.description, text);
+  const originalFile = meta?.originalFile ?? null;
+  return {
+    ...doc,
+    source_reference: resolveSourceReference(doc.source_reference, doc.file_url),
+    text,
+    summary,
+    summary_source,
+    reconstructed,
+    chunkCount: meta?.index?.total_chunks ?? chunks.length,
+    original_available: Boolean(originalFile),
+    original_file: originalFile,
+    index: meta?.index ?? null,
+    processing: meta?.processing ?? null,
+  };
 }
 
 export async function openKnowledgeDocument(id: string) {
@@ -306,11 +456,22 @@ export async function createOriginalFileUpload(input: DraftInput, filename:strin
   checkOriginalName(input.sourceType,filename);
   if(input.sourceType==="html" && !/^https:\/\/(?:[a-z0-9-]+\.)+gov\.ph(?:\/|$)/i.test(input.sourceReference?.trim()||"")) throw new Error("HTML originals require an official HTTPS government source URL.");
   if(input.revisionOf) { await authorize("canEdit"); await readDoc(access,input.revisionOf); }
-  const {data:doc,error} = await access.admin.from("knowledge_docs").insert({
+  const VALID_CATEGORIES = new Set(["local","family","welfare","rights","health","environment","business","legal","governance","other"]);
+  const category = typeof input.category === "string" && VALID_CATEGORIES.has(input.category) ? input.category : null;
+  let docInsert = await access.admin.from("knowledge_docs").insert({
     title:input.title.trim(),source_type:input.sourceType,audience:input.audience,status:"draft",original_required:true,
     uploaded_by:access.user.id,description:input.description?.trim().slice(0,2000)||null,
-    source_reference:input.sourceReference?.trim().slice(0,1000)||null,revision_of:input.revisionOf||null
+    source_reference:input.sourceReference?.trim().slice(0,1000)||null,revision_of:input.revisionOf||null,
+    ...(category ? { category } : {}),
   }).select("id").single();
+  if (docInsert.error && ["42703", "PGRST204"].includes(docInsert.error.code || "") && category) {
+    docInsert = await access.admin.from("knowledge_docs").insert({
+      title:input.title.trim(),source_type:input.sourceType,audience:input.audience,status:"draft",original_required:true,
+      uploaded_by:access.user.id,description:input.description?.trim().slice(0,2000)||null,
+      source_reference:input.sourceReference?.trim().slice(0,1000)||null,revision_of:input.revisionOf||null,
+    }).select("id").single();
+  }
+  const {data:doc,error} = docInsert;
   if(error || !doc) throw new Error("Could not create document draft.");
   const {data,error:storageError}=await access.admin.storage.from("knowledge-originals").createSignedUploadUrl(doc.id+"/original."+input.sourceType,{upsert:false});
   if(storageError || !data) throw new Error("Original file storage is unavailable. Draft remains unpublished.");
@@ -413,11 +574,22 @@ export async function saveKnowledgeDraft(input: DraftInput) {
   }
   const { data: { session } } = await access.session.auth.getSession();
   if (!session?.access_token) throw new Error("Sign in again to upload a document.");
-  const { data: doc, error } = await access.admin.from("knowledge_docs").insert({
+  const VALID_CATEGORIES = new Set(["local","family","welfare","rights","health","environment","business","legal","governance","other"]);
+  const category = typeof input.category === "string" && VALID_CATEGORIES.has(input.category) ? input.category : null;
+  let draftInsert = await access.admin.from("knowledge_docs").insert({
     title, source_type: input.sourceType, audience: input.audience, status: "draft",
     uploaded_by: access.user.id, description: description || null, source_reference: sourceReference || null,
     revision_of: input.revisionOf || null,
+    ...(category ? { category } : {}),
   }).select("id").single();
+  if (draftInsert.error && ["42703", "PGRST204"].includes(draftInsert.error.code || "") && category) {
+    draftInsert = await access.admin.from("knowledge_docs").insert({
+      title, source_type: input.sourceType, audience: input.audience, status: "draft",
+      uploaded_by: access.user.id, description: description || null, source_reference: sourceReference || null,
+      revision_of: input.revisionOf || null,
+    }).select("id").single();
+  }
+  const { data: doc, error } = draftInsert;
   if (error || !doc) throw new Error("Could not create the draft document.");
   try {
     const response = await fetch(base + "/api/v1/ingest", {
@@ -477,7 +649,11 @@ export async function retryKnowledgeIndex(id: string) {
     method:"POST",headers:{Authorization:"Bearer "+session.access_token},signal:AbortSignal.timeout(45000),cache:"no-store",
   });
   if (!response.ok) throw new Error("Indexing retry was not accepted. Check the service or upload the missing text as a new draft.");
+  let retryPayload: { indexed_chunks?: number; total_chunks?: number; pending_jobs?: number; failed_jobs?: number; provider?: string; last_error?: string | null } = {};
+  try { retryPayload = await response.json(); } catch { /* legacy API response */ }
+  const { data: statusRows } = await access.admin.rpc("knowledge_index_status", { p_doc_ids: [id] });
+  const index = Array.isArray(statusRows) && statusRows[0] ? (statusRows[0] as IndexStatusRow) : null;
   let publication: "active"|"pending_index"|"review_required"="review_required";
   try { publication=await tryReviewedUploadPublication(access,id); } catch { console.warn("Retry publication could not be confirmed."); }
-  return {success:true,publication};
+  return { success: true, publication, index, provider: retryPayload.provider ?? null, lastError: retryPayload.last_error ?? null };
 }

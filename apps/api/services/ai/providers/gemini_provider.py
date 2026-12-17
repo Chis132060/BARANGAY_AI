@@ -12,6 +12,7 @@ except (ImportError, OSError):
 from core.config import settings
 from services.ai.interfaces import AIRequest, AIResponse
 from services.ai.providers.base_provider import BaseLangchainProvider
+from services.ai.rate_limiter import gemini_quota_guard
 
 
 class GeminiProvider(BaseLangchainProvider):
@@ -35,8 +36,6 @@ class GeminiProvider(BaseLangchainProvider):
         )
 
     def generate(self, request: AIRequest, request_id: str) -> AIResponse:
-        if ChatGoogleGenerativeAI is not None:
-            return super().generate(request, request_id)
         if not settings.GEMINI_API_KEY:
             raise RuntimeError("GEMINI_API_KEY is not configured.")
 
@@ -50,29 +49,52 @@ class GeminiProvider(BaseLangchainProvider):
                 role = "model" if isinstance(msg, AIMessage) else "user"
                 contents.append({"role": role, "parts": [{"text": text}]})
 
+        generation_config: Dict[str, Any] = {
+            "temperature": request.temperature,
+            "maxOutputTokens": max(request.max_tokens, 4096),
+            "thinkingConfig": {"thinkingLevel": "MINIMAL"},
+        }
+        if isinstance(request.response_format, dict) and request.response_format.get("type") == "json_object":
+            generation_config["responseMimeType"] = "application/json"
+
         payload: Dict[str, Any] = {
             "contents": contents or [{"role": "user", "parts": [{"text": ""}]}],
-            "generationConfig": {
-                "temperature": request.temperature,
-                "maxOutputTokens": request.max_tokens,
-            },
+            "generationConfig": generation_config,
         }
         if system_parts:
             payload["systemInstruction"] = {"parts": system_parts}
 
+        gemini_quota_guard.chat_bucket.acquire(allow_wait=True)
         start_time = time.time()
         response = httpx.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{settings.GEMINI_MODEL}:generateContent",
             headers={"x-goog-api-key": settings.GEMINI_API_KEY},
             json=payload,
-            timeout=settings.AI_PROVIDER_TIMEOUT_MS / 1000.0,
+            timeout=max(settings.AI_PROVIDER_TIMEOUT_MS / 1000.0, 25.0),
         )
+        if response.status_code == 429:
+            retry_after = float(response.headers.get("Retry-After") or 30.0)
+            gemini_quota_guard.chat_bucket.record_upstream_429(retry_after)
         response.raise_for_status()
         data = response.json()
         latency_ms = int((time.time() - start_time) * 1000)
 
-        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-        text_content = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+        candidates = data.get("candidates") or []
+        first_cand = candidates[0] if candidates and isinstance(candidates[0], dict) else {}
+        finish_reason = first_cand.get("finishReason")
+        parts = first_cand.get("content", {}).get("parts", [])
+        text_content = "".join(
+            p.get("text", "")
+            for p in parts
+            if isinstance(p, dict) and not p.get("thought")
+        )
+        if not text_content:
+            text_content = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+        if not text_content.strip():
+            block_reason = (data.get("promptFeedback") or {}).get("blockReason")
+            raise RuntimeError(
+                f"Gemini returned empty output (finishReason={finish_reason}, blockReason={block_reason})"
+            )
         meta = data.get("usageMetadata") or {}
         prompt_tokens = meta.get("promptTokenCount")
         completion_tokens = meta.get("candidatesTokenCount")
