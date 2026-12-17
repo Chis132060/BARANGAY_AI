@@ -35,7 +35,7 @@ class EmbeddingQueue:
         self.manager = manager
         self.supabase: Client = get_supabase_client()
         self.max_retries = 5
-        self.batch_size = 10
+        self.batch_size = 4
 
     def _provider(self, target_space=None):
         if target_space:
@@ -99,9 +99,10 @@ class EmbeddingQueue:
                 if claimed:
                     spaces.setdefault(job["embedding_space_id"],[]).append({**job,"started_at":claimed[0]["started_at"]})
             for space_id,batch in spaces.items():
-                self._execute_embedding(space_id,batch)
+                if not self._execute_embedding(space_id,batch):
+                    return
 
-    def _execute_embedding(self, space_id, jobs):
+    def _execute_embedding(self, space_id, jobs) -> bool:
         try:
             provider = self._provider(space_id)
             if any(j["provider"]!=provider.name for j in jobs):
@@ -120,7 +121,7 @@ class EmbeddingQueue:
                 else:
                     valid.append(job)
             if not valid:
-                return
+                return True
             response = self.manager.embed_for_space([chunks[str(j["chunk_id"])]["content"] for j in valid],space_id)
             validate_embedding_batch(response,provider,len(valid))
             for job,vector in zip(valid,response.embeddings):
@@ -133,14 +134,26 @@ class EmbeddingQueue:
                     "content_hash":chunk["content_hash"],"embedding":vector,
                 },on_conflict="chunk_id").execute()
                 self.supabase.table("ingestion_jobs").update({"status":"COMPLETED","completed_at":utc_now(),"error_type":None}).eq("job_id",job["job_id"]).eq("status","PROCESSING").eq("started_at",job["started_at"]).execute()
+            return True
         except Exception as error:
-            logger.warning("Embedding batch failed (%s)",type(error).__name__)
+            err_name = type(error).__name__
+            err_text = str(error).lower()
+            is_quota = (
+                "quota" in err_name.lower()
+                or "429" in err_text
+                or "too many requests" in err_text
+                or "rate limit" in err_text
+                or "cooling down" in err_text
+            )
+            logger.warning("Embedding batch failed (%s)", err_name)
             for job in jobs:
-                self._fail(job,type(error).__name__)
+                self._fail(job, err_name, preserve_retries=is_quota)
+            return not is_quota
 
-    def _fail(self,job,error_type,terminal=False):
-        retries=(job.get("retry_count") or 0)+1
+    def _fail(self,job,error_type,terminal=False,preserve_retries=False):
+        current_retries = job.get("retry_count") or 0
+        retries = current_retries if preserve_retries else current_retries + 1
         self.supabase.table("ingestion_jobs").update({
-            "status":"DEAD_LETTER" if terminal or retries>=self.max_retries else "RETRY_PENDING",
+            "status":"DEAD_LETTER" if terminal or (not preserve_retries and retries>=self.max_retries) else "RETRY_PENDING",
             "error_type":error_type,"retry_count":retries,"started_at":None,
         }).eq("job_id",job["job_id"]).eq("status","PROCESSING").eq("started_at",job["started_at"]).execute()

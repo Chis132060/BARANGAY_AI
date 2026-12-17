@@ -276,7 +276,7 @@ export default function KnowledgePage() {
     loadAuditLogs();
   }, [loadDocs, loadAuditLogs]);
   const processingPending=docs.some(d=>d.processing && ["queued","processing","indexing"].includes(d.processing.state));
-  useEffect(()=>{if(!processingPending || activeTab!=="docs") return; const timer=window.setInterval(()=>{void loadDocs();},15000); return ()=>window.clearInterval(timer);},[processingPending,activeTab,loadDocs]);
+  useEffect(()=>{if(!processingPending || activeTab!=="docs") return; const timer=window.setInterval(()=>{void loadDocs();},6000); return ()=>window.clearInterval(timer);},[processingPending,activeTab,loadDocs]);
 
   // Poll only when the audit tab is visible. No new database grants.
   useEffect(() => {
@@ -943,12 +943,14 @@ export default function KnowledgePage() {
                         </button>
                       ) : (
                         <button
+                          type="button"
                           disabled={!migrationReady || statusBusy !== null}
                           onClick={() => updateStatus(doc.id, "active")}
-                          title="Reactivate"
-                          className="h-8 w-8 rounded-lg bg-green-50 hover:bg-green-100 text-green-600 flex items-center justify-center transition-all border border-green-200"
+                          title={doc.status === "draft" ? "Approve & Publish" : "Reactivate"}
+                          className="inline-flex items-center gap-1 rounded-lg bg-green-50 hover:bg-green-100 text-green-700 px-2.5 py-2 text-xs font-medium transition-all border border-green-200 disabled:opacity-50"
                         >
                           <CheckCircle className="h-3.5 w-3.5" />
+                          {doc.status === "draft" ? "Approve & Publish" : "Reactivate"}
                         </button>
                       )}
                     </div>
@@ -1452,12 +1454,12 @@ export default function KnowledgePage() {
 
               {/* Source Verification Confirmation */}
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
-                Public uploads matching a published verified source can activate automatically after indexing. For a new source, an authorized approver can confirm the source in this same upload. Private documents and incomplete indexes remain protected.
+                Authorized approvers (Super Admin / Barangay Captain) who enter a Source Reference and check the confirmation below will auto-publish verified local Barangay or official government documents once extraction and Gemini indexing finish cleanly. Regular Staff uploads, scanned/warning PDFs, and incomplete indexes remain protected as Draft until approved.
               </div>
               {!auditDraft && audience === "public" && (
                 <label className="flex items-start gap-2 rounded-xl border border-gray-200 p-3 text-xs text-gray-700">
                   <input type="checkbox" checked={autoPublishReviewed} onChange={e => setAutoPublishReviewed(e.target.checked)} className="mt-0.5" />
-                  I verified the official source, jurisdiction, accuracy and public-release permission; no private resident information is included. Activate after successful indexing (requires approval permission).
+                  I verified the official source, jurisdiction, accuracy and public-release permission; no private resident information is included. Auto-publish to Active after clean extraction and indexing (requires Approve permission and a Source Reference).
                 </label>
               )}
 

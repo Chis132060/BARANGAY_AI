@@ -40,10 +40,19 @@ def categorize(title, text):
 def ready(index):
     return bool(index.get("total_chunks")) and index.get("indexed_chunks")==index.get("total_chunks") and not index.get("pending_jobs") and not index.get("failed_jobs")
 
+def valid_reviewed_source(value):
+    source=(value or "").strip()
+    if not source or len(source)>1000:
+        return False
+    parsed=urlparse(source)
+    if parsed.scheme or "://" in source:
+        return parsed.scheme=="https" and bool(parsed.hostname) and not parsed.username and not parsed.password
+    return True
+
 def can_auto_publish(job,doc,evidence,provenance,approve):
     reviewer=job.get("reviewed_by")
     source=doc.get("source_reference")
-    if not reviewer or job.get("reviewed_source")!=source or not official_url(source) or doc.get("audience")!="public" or doc.get("revision_of") or doc.get("status")!="draft":
+    if not reviewer or job.get("reviewed_source")!=source or not valid_reviewed_source(source) or doc.get("audience")!="public" or doc.get("revision_of") or doc.get("status")!="draft":
         return False
     if evidence.get("original_sha256")!=job.get("original_sha256"):
         return False
