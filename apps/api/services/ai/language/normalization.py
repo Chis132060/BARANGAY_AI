@@ -21,6 +21,42 @@ class QueryNormalizer:
         Transforms "Unsa requirements sa clearance?" into:
         { "intent": "SERVICE_REQUIREMENTS", "service": "BARANGAY_CLEARANCE", "language": "ceb" }
         """
+        import re
+        q = (query or "").strip()
+        # Fast deterministic classification for clear resident/statutory/assistance questions
+        # to avoid burning an extra Gemini LLM call on every single message.
+        q_low = q.lower()
+        if any(k in q_low for k in ("barangay clearance", "certificate of indigency", "certificate of residency", "business permit")):
+            service = (
+                "BARANGAY_CLEARANCE" if "clearance" in q_low
+                else "RESIDENCY_CERTIFICATE" if "residency" in q_low
+                else "BUSINESS_PERMIT" if "business permit" in q_low
+                else "NONE"
+            )
+            return {
+                "intent": "SERVICE_REQUIREMENTS",
+                "service": service,
+                "language": detected_language,
+                "original_query": query,
+            }
+        if len(q.split()) >= 2 and re.search(
+            r"\b(?:r\.?\s*a\.?\s*\d{3,5}|republic act|act no\.?\s*\d+|ordinance|ordinansa|aics|dswd|cswdd|4ps|pantawid|ayuda|"
+            r"vawc|bpo|solo parent|single mom|single dad|senior|lolo|lola|tigulang|pwd|kapansanan|"
+            r"theft|robbery|nakaw|ninakawan|holdap|kawat|gikawatan|fire code|sunog|cybercrime|scam|"
+            r"revised penal code|katarungang|lupon|blotter|reklamo|kapitbahay|silingan|solid waste|basura|dumping|sanitation|"
+            r"malasakit|philhealth|ospital|gamot|tambal|libing|lubong|namatayan|pagkain|krisis|"
+            r"bagyo|baha|lindol|linog|drrm|disaster|droga|rabies|kagat ng aso|iro|jobseeker|unang trabaho|"
+            r"data privacy|voyeurism|consumer|mamimili|harassment|catcalling|bastos|child|bata|kabataan|bhw|"
+            r"citizen'?s? charter)\b",
+            q,
+            re.I,
+        ):
+            return {
+                "intent": "GENERAL",
+                "service": "NONE",
+                "language": detected_language,
+                "original_query": query,
+            }
         system_prompt = (
             "You are a Barangay query normalization engine. Extract the underlying INTENT and SERVICE "
             "from the user's query regardless of the language (English, Cebuano, Bisaya, Tagalog, Mixed).\n"

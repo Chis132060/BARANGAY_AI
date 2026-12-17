@@ -67,7 +67,7 @@ class EmbeddingQueue:
                 continue
             jobs = [{"document_id":document_id,"chunk_id":cid,"embedding_space_id":provider.space_id,"provider":provider.name,"status":"PENDING"} for cid in needed]
             self.supabase.table("ingestion_jobs").upsert(jobs,on_conflict="chunk_id,embedding_space_id",ignore_duplicates=True).execute()
-            reset = ["COMPLETED","DEAD_LETTER"] if retry_failed else ["COMPLETED"]
+            reset = ["COMPLETED","DEAD_LETTER","RETRY_PENDING"] if retry_failed else ["COMPLETED"]
             self.supabase.table("ingestion_jobs").update({"status":"PENDING","retry_count":0,"error_type":None,"started_at":None,"completed_at":None}).in_("chunk_id",needed).eq("embedding_space_id",provider.space_id).in_("status",reset).execute()
 
     def enqueue_document(self, document_id: str, target_space=None, retry_failed=False):

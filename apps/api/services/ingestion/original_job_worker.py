@@ -91,7 +91,7 @@ def process_original_job():
             if error.status_code==403: return False
             raise
     try:
-        doc=single(db,"knowledge_docs",doc_id,"id,title,category,status,audience,source_type,source_reference,revision_of,uploaded_by,extracted_text,original_required")
+        doc=single(db,"knowledge_docs",doc_id,"id,title,description,category,status,audience,source_type,source_reference,revision_of,uploaded_by,extracted_text,original_required")
         if not doc:
             finish(db,job,"failed","DOCUMENT_MISSING")
             return
@@ -116,6 +116,11 @@ def process_original_job():
             evidence=single(db,"knowledge_extraction_evidence",doc_id,"original_sha256,text_sha256,warnings")
         if not evidence or evidence["original_sha256"]!=job["original_sha256"]:
             raise ValueError("Extraction evidence missing or changed")
+        if not doc.get("description") and doc.get("extracted_text"):
+            from services.ingestion.draft_ingestion import build_stored_summary
+            summary=build_stored_summary(doc.get("extracted_text"))
+            if summary:
+                db.table("knowledge_docs").update({"description":summary}).eq("id",doc_id).eq("status","draft").is_("description","null").execute()
         if not doc.get("category"):
             category=categorize(doc.get("title"),doc.get("extracted_text"))
             db.table("knowledge_docs").update({"category":category}).eq("id",doc_id).eq("status","draft").is_("category","null").execute()

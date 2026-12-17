@@ -155,10 +155,24 @@ async def retry_knowledge_index(doc_id: UUID, authorization: Optional[str] = Hea
         from services.ai.embeddings.queue import EmbeddingQueue
         def index():
             queue = EmbeddingQueue(embedding_manager)
+            provider = queue._provider()
             queue.enqueue_document(str(doc_id),retry_failed=True)
-            queue.process_queue(document_id=str(doc_id),max_batches=1)
-        await asyncio.to_thread(index)
-        return {"status":"batch_attempted"}
+            queue.process_queue(document_id=str(doc_id),max_batches=20)
+            status_rows = db.rpc("knowledge_index_status", {"p_doc_ids": [str(doc_id)]}).execute().data or []
+            status = status_rows[0] if status_rows else {}
+            err_rows = db.table("ingestion_jobs").select("error_type,status").eq("document_id", str(doc_id)).neq("status", "COMPLETED").limit(5).execute().data or []
+            last_error = next((r.get("error_type") for r in err_rows if r.get("error_type")), None)
+            return {
+                "status": "indexed" if status.get("total_chunks") and status.get("indexed_chunks") == status.get("total_chunks") and not status.get("failed_jobs") and not status.get("pending_jobs") else "batch_attempted",
+                "provider": provider.name,
+                "total_chunks": status.get("total_chunks", 0),
+                "indexed_chunks": status.get("indexed_chunks", 0),
+                "pending_jobs": status.get("pending_jobs", 0),
+                "failed_jobs": status.get("failed_jobs", 0),
+                "approved_chunks": status.get("approved_chunks", 0),
+                "last_error": last_error,
+            }
+        return await asyncio.to_thread(index)
     except ValueError:
         raise HTTPException(status_code=409,detail="Document has no stored text or a supported embedding provider.")
     except Exception:
@@ -257,9 +271,9 @@ async def clear_session_memory(session_id: str, authorization: Optional[str] = H
 
 @router.get("/health/ai")
 async def ai_health_check():
-    """Returns the circuit breaker and health status of all AI providers."""
-    # Assuming rag_service uses an AIProviderManager internally
+    """Returns the circuit breaker, Gemini quota guard, and cache telemetry of all AI providers."""
+    from services.ai.rate_limiter import gemini_quota_guard
     if hasattr(rag_service, 'provider_manager'):
-        return rag_service.provider_manager.get_health()
-    return {"status": "unknown", "message": "AIProviderManager not initialized"}
+        return {**rag_service.provider_manager.get_health(), "quota_guard": gemini_quota_guard.stats()}
+    return {"status": "unknown", "message": "AIProviderManager not initialized", "quota_guard": gemini_quota_guard.stats()}
 

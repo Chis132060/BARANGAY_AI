@@ -43,6 +43,8 @@ async def test_authenticated_request_passes_auth_gate_and_checks_provider(monkey
 @pytest.mark.asyncio
 async def test_voice_quota_rejects_excessive_requests(monkeypatch):
     from core import auth
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(settings, "TTS_PROVIDER", "gemini")
     monkeypatch.setattr(auth, "VOICE_QUOTA_PER_MINUTE", 2)
     auth._voice_quota.clear()
     test_user = {"id": "00000000-0000-4000-8000-0000000000aa"}

@@ -8,7 +8,8 @@ test("knowledge library provides search, status filter and bounded visible list"
  assert.match(page, /aria-label="Filter by status"/);
  assert.match(page, /visibleDocs\.map/);
  assert.match(page, /filteredDocs\.slice\(\(currentPage - 1\) \* 20, currentPage \* 20\)/);
- assert.match(page, /hidden=\{!showUpload\}/);
+ assert.match(page, /Add Knowledge Document/);
+ assert.match(page, /showUpload && \(/);
 });
 test("knowledge listing excludes full extracted text from data request", () => {
  const action = read("../app/(dashboard)/knowledge/actions.ts").split("export async function listKnowledgeDocuments()")[1].split("export async function viewKnowledgeDocument")[0];

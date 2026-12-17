@@ -16,8 +16,8 @@ def classify_error(error: Exception) -> AIErrorType:
     if isinstance(error, httpx.NetworkError) or "connection" in error_str:
         return AIErrorType.NETWORK_ERROR
         
-    # 2. HTTP Status Codes (often embedded in the error string by Langchain)
-    if "429" in error_str or "rate limit" in error_str or "too many requests" in error_str:
+    # 2. HTTP Status Codes (often embedded in the error string by Langchain/httpx)
+    if "429" in error_str or "rate limit" in error_str or "too many requests" in error_str or "rpm" in error_str:
         return AIErrorType.RATE_LIMITED
         
     if "401" in error_str or "403" in error_str or "unauthorized" in error_str or "invalid api key" in error_str or "api key not valid" in error_str:
@@ -28,15 +28,15 @@ def classify_error(error: Exception) -> AIErrorType:
         
     if "404" in error_str or "model_not_found" in error_str or "decommissioned" in error_str:
         return AIErrorType.MODEL_UNAVAILABLE
+
+    if "500" in error_str or "502" in error_str or "503" in error_str or "504" in error_str:
+        return AIErrorType.SERVER_ERROR
         
     if "400" in error_str or isinstance(error, ValidationError):
         return AIErrorType.INVALID_REQUEST
         
-    if "policy" in error_str or "safety" in error_str or "content" in error_str:
+    if "content_policy" in error_str or "safety" in error_str or "blocked" in error_str:
         return AIErrorType.CONTENT_POLICY
-        
-    if "500" in error_str or "502" in error_str or "503" in error_str or "504" in error_str:
-        return AIErrorType.SERVER_ERROR
         
     # Default to unknown
     return AIErrorType.UNKNOWN

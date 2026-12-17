@@ -71,10 +71,13 @@ def require_document_manager(user_id: str, action: str = "create") -> str:
 
 # Best-effort worker-local quota; production also needs a shared edge/Redis quota.
 _voice_quota: dict[str, tuple[int, float]] = {}
+_chat_windows: dict[str, dict[str, tuple[int, float]]] = {}
 _voice_quota_lock = asyncio.Lock()
 VOICE_WINDOW_SECONDS = 60
 VOICE_QUOTA_PER_MINUTE = max(1, min(120, int(os.getenv("VOICE_QUOTA_PER_MINUTE", "12"))))
-CHAT_QUOTA_PER_MINUTE = max(1, min(60, int(os.getenv("CHAT_QUOTA_PER_MINUTE", "20"))))
+CHAT_QUOTA_PER_MINUTE = max(1, min(60, int(os.getenv("CHAT_QUOTA_PER_MINUTE", "8"))))
+CHAT_QUOTA_PER_HOUR = max(1, min(600, int(os.getenv("CHAT_QUOTA_PER_HOUR", "40"))))
+CHAT_QUOTA_PER_DAY = max(1, min(2000, int(os.getenv("CHAT_QUOTA_PER_DAY", "120"))))
 
 
 async def require_chat_access(authorization: Optional[str]) -> dict[str, Any]:
@@ -85,20 +88,35 @@ async def require_chat_access(authorization: Optional[str]) -> dict[str, Any]:
 
 
 async def enforce_chat_quota(user_id: str) -> None:
-    """Limit billable chat after authentication and local safety handling."""
+    """Limit billable chat per minute, hour, and day after auth and local safety handling."""
     now = time.monotonic()
+    limits = (
+        ("min", 60, CHAT_QUOTA_PER_MINUTE, "Chat usage limit reached. Sandali lang po — naabot na ang limit ng tanong kada minuto. Subukan ulit pagkalipas ng ilang segundo."),
+        ("hour", 3600, CHAT_QUOTA_PER_HOUR, "Chat usage limit reached. Naabot na ang limit ng tanong kay Ate Sora para sa oras na ito. Pakisubukan muli mamaya."),
+        ("day", 86400, CHAT_QUOTA_PER_DAY, "Chat usage limit reached. Naabot na ang daily chat limit mo kay Ate Sora para sa araw na ito. Bukas po ulit."),
+    )
     async with _voice_quota_lock:
-        if len(_voice_quota) > 10000:
-            for key, (_, expiry) in list(_voice_quota.items()):
-                if expiry <= now:
-                    del _voice_quota[key]
-        key = f"chat:{user_id}"
-        count, expiry = _voice_quota.get(key, (0, now + VOICE_WINDOW_SECONDS))
-        if expiry <= now:
-            count, expiry = 0, now + VOICE_WINDOW_SECONDS
-        if count >= CHAT_QUOTA_PER_MINUTE:
-            raise HTTPException(status_code=429, detail="Chat usage limit reached. Please try again shortly.")
-        _voice_quota[key] = (count + 1, expiry)
+        if len(_chat_windows) > 10000:
+            for uid, buckets in list(_chat_windows.items()):
+                if all(exp <= now for _, exp in buckets.values()):
+                    del _chat_windows[uid]
+        user_buckets = _chat_windows.setdefault(user_id, {})
+        for label, window_sec, limit, msg in limits:
+            count, expiry = user_buckets.get(label, (0, now + window_sec))
+            if expiry <= now:
+                count, expiry = 0, now + window_sec
+            if count >= limit:
+                retry_after = max(1, int(expiry - now) + 1)
+                raise HTTPException(
+                    status_code=429,
+                    detail=msg,
+                    headers={"Retry-After": str(retry_after)},
+                )
+        for label, window_sec, _, _ in limits:
+            count, expiry = user_buckets.get(label, (0, now + window_sec))
+            if expiry <= now:
+                count, expiry = 0, now + window_sec
+            user_buckets[label] = (count + 1, expiry)
 
 
 async def require_voice_access(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:

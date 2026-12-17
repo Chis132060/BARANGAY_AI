@@ -13,6 +13,7 @@ class LocalEmbeddingProvider(EmbeddingProvider):
         self._dimension = 384
         self._space_id = "all-minilm-l6-v2-v1"
         self._client = None
+        self._load_attempted = False
         self._retry_after = 0.0
         self._load_lock = threading.Lock()
 
@@ -28,6 +29,7 @@ class LocalEmbeddingProvider(EmbeddingProvider):
         return self._client is not None
 
     def _load(self):
+        self._load_attempted = True
         try:
             from sentence_transformers import SentenceTransformer
             self._client = SentenceTransformer(self._model)

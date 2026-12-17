@@ -1,5 +1,6 @@
 import logging
 import json
+import re
 from typing import Dict, Any, Tuple
 from services.ai.manager import AIProviderManager
 from services.ai.interfaces import AIRequest
@@ -62,6 +63,18 @@ class ToolPlanner:
                 logger.warning("Policy lookup denied: %s", block_reason)
                 return False, {"error": "Access to live data denied by safety policy."}
             return True, tool_registry.execute(tool_name, parameters)
+
+        # National Republic Act questions that do not ask for live barangay officials/services/announcements
+        # are answered directly from verified knowledge chunks — skip the extra LLM planner call to save quota.
+        live_barangay_terms = (
+            "official", "officials", "punong barangay", "kapitan", "kagawad",
+            "announcement", "announcements", "anunsyo", "schedule", "office hours",
+            "fee", "fees", "how much", "magkano", "tagpila", "request form",
+        )
+        if re.search(r"\b(?:ra|r\.a\.|republic\s+act)\s*\d+\b", user_query, re.IGNORECASE) and not any(
+            t in user_query.casefold() for t in live_barangay_terms
+        ):
+            return False, None
 
         system_content = PLANNER_PROMPT.format(tools=tool_registry.get_all_schemas_for_llm())
         messages = [
