@@ -59,25 +59,22 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         gemini_quota_guard.embed_bucket.acquire(allow_wait=False)
         start = time.time()
         try:
-            if self._client is not None:
-                embeddings = self._client.embed_documents(request.texts)
-            else:
-                response = httpx.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:batchEmbedContents",
-                    headers={"x-goog-api-key": settings.GEMINI_API_KEY},
-                    json={
-                        "requests": [
-                            {"model": f"models/{self._model}", "content": {"parts": [{"text": text}]}, "outputDimensionality": self._dimension}
-                            for text in request.texts
-                        ]
-                    },
-                    timeout=30.0,
-                )
-                if response.status_code == 429:
-                    retry_after = float(response.headers.get("Retry-After") or 60.0)
-                    gemini_quota_guard.embed_bucket.record_upstream_429(retry_after)
-                response.raise_for_status()
-                embeddings = [item["values"] for item in response.json().get("embeddings", [])]
+            response = httpx.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:batchEmbedContents",
+                headers={"x-goog-api-key": settings.GEMINI_API_KEY},
+                json={
+                    "requests": [
+                        {"model": f"models/{self._model}", "content": {"parts": [{"text": text}]}, "outputDimensionality": self._dimension}
+                        for text in request.texts
+                    ]
+                },
+                timeout=30.0,
+            )
+            if response.status_code == 429:
+                retry_after = float(response.headers.get("Retry-After") or 60.0)
+                gemini_quota_guard.embed_bucket.record_upstream_429(retry_after)
+            response.raise_for_status()
+            embeddings = [item["values"] for item in response.json().get("embeddings", [])]
         except Exception as err:
             if "429" in str(err) or "too many requests" in str(err).lower() or "quota" in str(err).lower():
                 gemini_quota_guard.embed_bucket.record_upstream_429(60.0)

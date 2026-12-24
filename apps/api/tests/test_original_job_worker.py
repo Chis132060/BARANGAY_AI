@@ -25,3 +25,11 @@ class OriginalJobTests(unittest.TestCase):
     def test_only_official_urls(self):
         for url in ("http://example.gov.ph/","https://example.gov.ph.evil/","https://user@example.gov.ph/","https://example.gov.ph:8000/"):
             self.assertFalse(official_url(url))
+    def test_local_source_reference_and_http_rejection(self):
+        local_job={**self.job,"reviewed_source":"Barangay Tandang Sora Ordinance No. 2026-01"}
+        local_doc={**self.doc,"source_reference":local_job["reviewed_source"]}
+        self.assertTrue(can_auto_publish(local_job,local_doc,self.evidence,None,lambda _:True))
+        self.assertFalse(can_auto_publish(local_job,local_doc,self.evidence,None,lambda _:False))
+        http_job={**self.job,"reviewed_source":"http://example.gov.ph/doc"}
+        http_doc={**self.doc,"source_reference":http_job["reviewed_source"]}
+        self.assertFalse(can_auto_publish(http_job,http_doc,self.evidence,None,lambda _:True))
